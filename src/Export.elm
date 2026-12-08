@@ -3,6 +3,7 @@ module Export exposing (Format(..), invoiceTablePayload, tablePayload)
 import Accounting exposing (Account, Currency(..), MoneyTotal, Movement, MovementType(..), descriptionDisplay, movementsFor, summarizeMoney)
 import InvoiceReport
 import Json.Encode as Encode
+import LedgerTotals
 import Provider
 import Util.Date exposing (DateDisplay, formatDate)
 import Util.Format exposing (formatMoney)
@@ -19,14 +20,14 @@ type alias TableRow =
     }
 
 
-tablePayload : Format -> DateDisplay -> String -> List Account -> List Movement -> MoneyTotal -> Encode.Value
-tablePayload format dateDisplay today accounts movements payable =
+tablePayload : Format -> DateDisplay -> String -> List Account -> List Movement -> LedgerTotals.Totals -> Encode.Value
+tablePayload format dateDisplay today accounts movements totals =
     Encode.object
         [ ( "format", Encode.string (formatToString format) )
         , ( "filename", Encode.string (filename format today) )
         , ( "sheetName", Encode.string "Gastos" )
         , ( "headers", Encode.list Encode.string headers )
-        , ( "rows", Encode.list rowEncoder (movementRows dateDisplay movements ++ subtotalRows accounts movements payable) )
+        , ( "rows", Encode.list rowEncoder (movementRows dateDisplay movements ++ subtotalRows accounts totals) )
         ]
 
 
@@ -85,23 +86,19 @@ movementRow dateDisplay movement =
     }
 
 
-subtotalRows : List Account -> List Movement -> MoneyTotal -> List TableRow
-subtotalRows accounts movements payable =
-    let
-        cashOnHand : MoneyTotal
-        cashOnHand =
-            summarizeMoney movements
-
-        total : MoneyTotal
-        total =
-            { ars = cashOnHand.ars + payable.ars
-            , usd = cashOnHand.usd + payable.usd
-            }
-    in
-    List.map (\account -> totalRow ("Subtotal " ++ account.name) "subtotal" (summarizeMoney (movementsFor account movements))) accounts
-        ++ [ totalRow "Saldo de caja" "subtotal" cashOnHand
-           , totalRow "Posición neta" "total" total
+subtotalRows : List Account -> LedgerTotals.Totals -> List TableRow
+subtotalRows accounts totals =
+    historicalHeading
+        :: List.map (\account -> totalRow ("Subtotal " ++ account.name) "subtotal" (summarizeMoney (movementsFor account totals.cashflows))) accounts
+        ++ [ totalRow "Saldo pendiente (facturas)" "subtotal" totals.invoiceReport.summary.payable
+           , totalRow "Saldo de caja" "subtotal" totals.cashOnHand
+           , totalRow "Posición neta" "total" totals.netPosition
            ]
+
+
+historicalHeading : TableRow
+historicalHeading =
+    { label = "summary", cells = [ LedgerTotals.heading ] }
 
 
 totalRow : String -> String -> MoneyTotal -> TableRow
@@ -119,19 +116,14 @@ totalRow labelText label total =
     }
 
 
-invoiceTablePayload : Format -> DateDisplay -> String -> List Movement -> List Movement -> List Movement -> Encode.Value
-invoiceTablePayload format dateDisplay today allMovements invoices relatedCashflows =
-    let
-        report : InvoiceReport.Report
-        report =
-            InvoiceReport.build allMovements invoices relatedCashflows
-    in
+invoiceTablePayload : Format -> DateDisplay -> String -> List Movement -> LedgerTotals.Totals -> Encode.Value
+invoiceTablePayload format dateDisplay today invoices totals =
     Encode.object
         [ ( "format", Encode.string (formatToString format) )
         , ( "filename", Encode.string (invoicesFilename format today) )
         , ( "sheetName", Encode.string "Facturas" )
         , ( "headers", Encode.list Encode.string invoiceHeaders )
-        , ( "rows", Encode.list rowEncoder (invoiceRows dateDisplay report.rows ++ invoiceSummaryRows report.summary) )
+        , ( "rows", Encode.list rowEncoder (invoiceRows dateDisplay (LedgerTotals.invoiceRowsFor invoices totals) ++ invoiceSummaryRows totals) )
         ]
 
 
@@ -215,13 +207,21 @@ invoiceRow dateDisplay documentRow =
     }
 
 
-invoiceSummaryRows : InvoiceReport.Summary -> List TableRow
-invoiceSummaryRows summary =
-    [ summaryRow "Total facturas" summary.facturasTotal
+invoiceSummaryRows : LedgerTotals.Totals -> List TableRow
+invoiceSummaryRows totals =
+    let
+        summary : InvoiceReport.Summary
+        summary =
+            totals.invoiceReport.summary
+    in
+    [ historicalHeading
+    , summaryRow "Total facturas" summary.facturasTotal
     , summaryRow "Total notas de crédito" summary.creditNotesTotal
     , summaryRow "Total documentos" summary.documentsTotal
     , summaryRow summary.settlementContributionLabel summary.settlementContribution
     , summaryRow "Saldo pendiente" summary.payable
+    , summaryRow "Saldo de caja" totals.cashOnHand
+    , summaryRow "Posición neta" totals.netPosition
     ]
 
 

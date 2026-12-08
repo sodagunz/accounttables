@@ -5,8 +5,8 @@ import Auth exposing (AuthState(..))
 import Html exposing (Html, button, div, h1, header, label, main_, option, p, section, select, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, type_, value)
 import Html.Events exposing (onClick, onInput)
-import InvoiceReport
 import Ledger
+import LedgerTotals
 import Model exposing (ColorScheme(..), MigrationState(..), Model, StorageMode(..), ViewMode(..))
 import Provider
 import Util.Date exposing (DateDisplay)
@@ -15,6 +15,7 @@ import View.AuthStatus as AuthStatus
 import View.InvoiceTable as InvoiceTable
 import View.LedgerAccess as LedgerAccess
 import View.LedgerAccounts as LedgerAccounts
+import View.MonthPagination as MonthPagination
 import View.MovementForm as MovementForm
 import View.MovementTable as MovementTable
 
@@ -37,6 +38,8 @@ type alias Config msg =
     , onSubmitMovement : msg
     , onCancelEdit : msg
     , onSelectFilter : FilterWindow -> msg
+    , onSelectMonth : String -> msg
+    , onSelectPage : String -> Int -> Bool -> msg
     , onToggleAccountFilter : String -> msg
     , onSelectDateDisplay : DateDisplay -> msg
     , onSelectDisplayCurrency : Accounting.Currency -> msg
@@ -94,6 +97,10 @@ view config model =
         settlementMovements =
             Model.settlementMovements model
 
+        totals : LedgerTotals.Totals
+        totals =
+            LedgerTotals.build settlementMovements
+
         allocationDetail : AllocationDetail.Config msg
         allocationDetail =
             { movements = settlementMovements
@@ -102,6 +109,14 @@ view config model =
             , onInspect = config.onInspectMovement
             , onBack = config.onBackFromMovementDetail
             , onToggle = config.onToggleMovementDetail
+            }
+
+        pagination : MonthPagination.Config msg
+        pagination =
+            { months = Model.monthsFor model.viewMode model
+            , state = Model.paginationFor model.viewMode model
+            , onMonth = config.onSelectMonth
+            , onPage = config.onSelectPage
             }
 
         mainContent : List (Html msg)
@@ -141,25 +156,9 @@ view config model =
                     [ viewModeToggle config model
                     , case model.viewMode of
                         CashflowView ->
-                            let
-                                rows : List Movement
-                                rows =
-                                    Model.visibleCashflowMovements model
-
-                                invoiceRows : List Movement
-                                invoiceRows =
-                                    Model.visibleInvoiceMovements model
-
-                                relatedCashflows : List Movement
-                                relatedCashflows =
-                                    Model.visibleInvoiceRelatedCashflows model
-
-                                report : InvoiceReport.Report
-                                report =
-                                    InvoiceReport.build settlementMovements invoiceRows relatedCashflows
-                            in
                             MovementTable.view
-                                { expenses = rows
+                                { expenses = Model.visibleCashflowMovements model
+                                , pagination = pagination
                                 , accounts = Model.activeAccounts model
                                 , filterWindow = model.filterWindow
                                 , hiddenAccountIds = model.hiddenAccountIds
@@ -167,8 +166,7 @@ view config model =
                                 , displayCurrency = model.displayCurrency
                                 , showInputAmountColumn = model.showInputAmountColumn
                                 , showExchangeRateColumn = model.showExchangeRateColumn
-                                , payable = report.summary.payable
-                                , allocations = report.allocations
+                                , totals = totals
                                 , sortField = model.sortField
                                 , sortDirection = model.sortDirection
                                 , onSelectFilter = config.onSelectFilter
@@ -187,20 +185,10 @@ view config model =
                                 }
 
                         InvoiceView ->
-                            let
-                                invoiceRows : List Movement
-                                invoiceRows =
-                                    Model.visibleInvoiceMovements model
-
-                                relatedCashflows : List Movement
-                                relatedCashflows =
-                                    Model.visibleInvoiceRelatedCashflows model
-                            in
                             InvoiceTable.view
-                                { allMovements = settlementMovements
-                                , invoices = invoiceRows
-                                , relatedCashflows = relatedCashflows
-                                , cashflowMovements = Model.visibleCashflowMovements model
+                                { invoices = Model.visibleInvoiceMovements model
+                                , pagination = pagination
+                                , totals = totals
                                 , accounts = Model.activeAccounts model
                                 , filterWindow = model.filterWindow
                                 , hiddenAccountIds = model.hiddenAccountIds

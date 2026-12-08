@@ -9,11 +9,12 @@ import Config
 import Export
 import Flags
 import Html exposing (Html)
-import InvoiceReport
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Ledger exposing (LoadState(..))
+import LedgerTotals
 import Model exposing (ColorScheme(..), MigrationState(..), Model)
+import Pagination
 import Provider
 import Task
 import Time
@@ -24,6 +25,7 @@ import Update.Ledgers as Ledgers
 import Update.Movements as Movements
 import Update.Sorting as Sorting
 import Util.Date exposing (DateDisplay(..), dateToIso, formatDate)
+import View.AllocationDetail as AllocationDetail
 import View.App as AppView
 
 
@@ -40,6 +42,9 @@ type Msg
     | SelectProvider Provider.Selection
     | OpenAccountTool
     | SelectFilter FilterWindow
+    | SelectMonth String
+    | SelectPage String Int Bool
+    | PageNavigationFocused
     | SelectDateDisplay DateDisplay
     | SelectDisplayCurrency Accounting.Currency
     | ToggleShowInputAmountColumn
@@ -252,9 +257,26 @@ update msg model =
             ( { model | accountError = "" }, focusAccountTool () )
 
         SelectFilter filterWindow ->
-            ( { model | filterWindow = filterWindow }
+            ( Model.resetPages { model | filterWindow = filterWindow, movementDetailPath = [] }
             , saveFilterWindowSelection (Accounting.filterWindowToString filterWindow)
             )
+
+        SelectMonth month ->
+            ( Model.updatePagination model.viewMode (always { month = Just month, page = 1 }) { model | movementDetailPath = [] }
+            , Cmd.none
+            )
+
+        SelectPage month page fromBottom ->
+            ( Model.updatePagination model.viewMode (always { month = Just month, page = page }) { model | movementDetailPath = [] }
+            , if fromBottom then
+                Browser.Dom.focus "month-navigation" |> Task.attempt (always PageNavigationFocused)
+
+              else
+                Cmd.none
+            )
+
+        PageNavigationFocused ->
+            ( model, Cmd.none )
 
         SelectDateDisplay dateDisplay ->
             ( { model | dateDisplay = dateDisplay }, Cmd.none )
@@ -269,7 +291,7 @@ update msg model =
             ( { model | showExchangeRateColumn = not model.showExchangeRateColumn }, Cmd.none )
 
         SelectSort sortField ->
-            ( Sorting.select sortField model, Cmd.none )
+            ( Sorting.select sortField model |> Model.resetPages, Cmd.none )
 
         ExportCsv ->
             ( model, exportVisibleTable Export.Csv model )
@@ -291,9 +313,11 @@ update msg model =
 
         AuthStateChanged value ->
             AuthUpdate.handleState authUpdateConfig (Auth.decodeAuthState value) model
+                |> resetPaginationOnLedgerChange model.currentLedgerId
 
         LedgerLoaded value ->
             LedgerData.handleLedgerLoaded value model
+                |> resetPaginationOnLedgerChange model.currentLedgerId
 
         ExchangeRateLoaded value ->
             handleExchangeRateLoaded value model
@@ -377,7 +401,7 @@ update msg model =
                     else
                         accountId :: hidden
             in
-            ( { model | hiddenAccountIds = updatedHidden }, Cmd.none )
+            ( Model.resetPages { model | hiddenAccountIds = updatedHidden, movementDetailPath = [] }, Cmd.none )
 
         DeleteMovement movementId ->
             Movements.delete movementsConfig movementId model
@@ -464,7 +488,11 @@ update msg model =
             ( { model | viewMode = viewMode, movementDetailPath = [] }, Cmd.none )
 
         ToggleInvoiceCreditFilter ->
-            ( { model | showOnlyInvoiceCredit = not model.showOnlyInvoiceCredit }, Cmd.none )
+            ( Model.updatePagination Model.InvoiceView
+                (\state -> { state | page = 1 })
+                { model | showOnlyInvoiceCredit = not model.showOnlyInvoiceCredit, movementDetailPath = [] }
+            , Cmd.none
+            )
 
         InspectMovement movementId ->
             ( { model | movementDetailPath = movementId :: model.movementDetailPath }
@@ -490,6 +518,15 @@ update msg model =
 
         MovementDetailFocused ->
             ( model, Cmd.none )
+
+
+resetPaginationOnLedgerChange : String -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+resetPaginationOnLedgerChange previousId ( model, cmd ) =
+    if previousId == model.currentLedgerId then
+        ( model, cmd )
+
+    else
+        ( { model | cashflowPagination = Pagination.initial, invoicePagination = Pagination.initial }, cmd )
 
 
 focusMovementDetail : String -> Cmd Msg
@@ -621,6 +658,8 @@ messages =
     , submitMovement = AddMovement
     , cancelEdit = CancelEdit
     , selectFilter = SelectFilter
+    , selectMonth = SelectMonth
+    , selectPage = SelectPage
     , toggleAccountFilter = ToggleAccountFilter
     , selectDateDisplay = SelectDateDisplay
     , selectDisplayCurrency = SelectDisplayCurrency
@@ -681,27 +720,43 @@ movementsConfig =
 
 exportVisibleTable : Export.Format -> Model -> Cmd Msg
 exportVisibleTable format model =
-    let
-        invoiceRows : List Accounting.Movement
-        invoiceRows =
-            Model.visibleInvoiceMovements model
-
-        relatedCashflows : List Accounting.Movement
-        relatedCashflows =
-            Model.visibleInvoiceRelatedCashflows model
-
-        payable : Accounting.MoneyTotal
-        payable =
-            InvoiceReport.build (Model.settlementMovements model) invoiceRows relatedCashflows
-                |> .summary
-                |> .payable
-    in
-    exportTable (Export.tablePayload format model.dateDisplay model.today (Model.activeAccounts model) (Model.visibleCashflowMovements model) payable)
+    exportTable
+        (Export.tablePayload format
+            model.dateDisplay
+            model.today
+            (Model.activeAccounts model)
+            (Model.visibleCashflowMovements model |> exportMonth Model.CashflowView model)
+            (LedgerTotals.build (Model.settlementMovements model))
+        )
 
 
 exportInvoices : Export.Format -> Model -> Cmd Msg
 exportInvoices format model =
-    exportTable (Export.invoiceTablePayload format model.dateDisplay model.today (Model.settlementMovements model) (Model.visibleInvoiceMovements model) (Model.visibleInvoiceRelatedCashflows model))
+    let
+        totals : LedgerTotals.Totals
+        totals =
+            LedgerTotals.build (Model.settlementMovements model)
+
+        invoices : List Accounting.Movement
+        invoices =
+            Model.visibleInvoiceMovements model |> exportMonth Model.InvoiceView model
+
+        matchingInvoices : List Accounting.Movement
+        matchingInvoices =
+            if model.showOnlyInvoiceCredit then
+                LedgerTotals.invoiceRowsFor invoices totals
+                    |> List.filter AllocationDetail.hasInvoiceCredit
+                    |> List.map .movement
+
+            else
+                invoices
+    in
+    exportTable (Export.invoiceTablePayload format model.dateDisplay model.today matchingInvoices totals)
+
+
+exportMonth : Model.ViewMode -> Model -> List Accounting.Movement -> List Accounting.Movement
+exportMonth viewMode model =
+    Pagination.rowsInMonth model.filterWindow (Model.monthsFor viewMode model) (Model.paginationFor viewMode model) .date
 
 
 subscriptions : Model -> Sub Msg

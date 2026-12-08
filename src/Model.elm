@@ -14,20 +14,24 @@ module Model exposing
     , inheritedProviderForEdit
     , initial
     , ledgerNameFor
+    , monthsFor
+    , paginationFor
+    , resetPages
     , selectedLedgerId
     , settlementMovements
     , suggestedProviderForEdit
+    , updatePagination
     , visibleCashflowMovements
     , visibleInvoiceMovements
-    , visibleInvoiceRelatedCashflows
     )
 
-import Accounting exposing (Account, Currency(..), FilterWindow(..), Form, Movement, SortDirection(..), SortField(..), isCashflowMovement, isInvoiceMovement, isInvoiceRelatedCashflow)
+import Accounting exposing (Account, Currency(..), FilterWindow(..), Form, Movement, SortDirection(..), SortField(..), isCashflowMovement, isInvoiceMovement)
 import Api.Dolar exposing (ExchangeRateStatus(..))
 import Auth exposing (AuthState(..))
 import Dict
 import Events exposing (Event)
 import Ledger exposing (LoadState(..))
+import Pagination
 import Provider exposing (Provider)
 import Time
 import Util.Date exposing (DateDisplay(..))
@@ -64,6 +68,8 @@ type alias Model =
     , showExchangeRateColumn : Bool
     , migrationState : MigrationState
     , viewMode : ViewMode
+    , cashflowPagination : Pagination.State
+    , invoicePagination : Pagination.State
     , showOnlyInvoiceCredit : Bool
     , movementDetailPath : List String
     , colorScheme : ColorScheme
@@ -144,10 +150,57 @@ initial =
     , showExchangeRateColumn = False
     , migrationState = NoMigration
     , viewMode = CashflowView
+    , cashflowPagination = Pagination.initial
+    , invoicePagination = Pagination.initial
     , showOnlyInvoiceCredit = False
     , movementDetailPath = []
     , colorScheme = LightScheme
     }
+
+
+monthsFor : ViewMode -> Model -> List String
+monthsFor viewMode model =
+    let
+        matches : Movement -> Bool
+        matches =
+            case viewMode of
+                CashflowView ->
+                    isCashflowMovement
+
+                InvoiceView ->
+                    isInvoiceMovement
+    in
+    activeMovements model.expenses
+        |> List.filter matches
+        |> List.map .date
+        |> Pagination.monthOptions
+
+
+paginationFor : ViewMode -> Model -> Pagination.State
+paginationFor viewMode model =
+    case viewMode of
+        CashflowView ->
+            model.cashflowPagination
+
+        InvoiceView ->
+            model.invoicePagination
+
+
+updatePagination : ViewMode -> (Pagination.State -> Pagination.State) -> Model -> Model
+updatePagination viewMode change model =
+    case viewMode of
+        CashflowView ->
+            { model | cashflowPagination = change model.cashflowPagination }
+
+        InvoiceView ->
+            { model | invoicePagination = change model.invoicePagination }
+
+
+resetPages : Model -> Model
+resetPages model =
+    model
+        |> updatePagination CashflowView (\state -> { state | page = 1 })
+        |> updatePagination InvoiceView (\state -> { state | page = 1 })
 
 
 visibleMovements : Model -> List Movement
@@ -168,12 +221,6 @@ visibleInvoiceMovements model =
     visibleMovements model
         |> List.filter isInvoiceMovement
         |> withInheritedProviders model
-
-
-visibleInvoiceRelatedCashflows : Model -> List Movement
-visibleInvoiceRelatedCashflows model =
-    visibleMovements model
-        |> List.filter isInvoiceRelatedCashflow
 
 
 defaultAccounts : List Account

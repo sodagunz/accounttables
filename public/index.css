@@ -1375,6 +1375,101 @@ button.segmented-control__option:focus-visible {
     }
 }
 
+.month-pagination,
+.month-pagination__pages {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.month-pagination {
+    justify-content: space-between;
+    margin-block-end: 12px;
+}
+
+.segmented-control.month-pagination__months {
+    display: flex;
+    max-width: 100%;
+}
+
+.month-pagination__months .month-pagination__arrow {
+    flex: 0 0 36px;
+    padding-inline: 0;
+    font-size: 1.3rem;
+}
+
+.month-pagination__arrow:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.month-pagination__months .month-pagination__index {
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-direction: column;
+    gap: 1px;
+    line-height: 1.1;
+}
+
+
+.month-pagination__year {
+    color: var(--body-muted);
+    font-size: 0.73rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.month-pagination__short {
+    display: none;
+}
+
+@media (max-width: 520px) {
+    .month-pagination {
+        justify-content: center;
+    }
+
+    .month-pagination__months {
+        width: 100%;
+    }
+
+    .month-pagination__name {
+        display: none;
+    }
+
+    .month-pagination__short {
+        display: inline;
+    }
+}
+
+.month-pagination__pages {
+    justify-content: center;
+    color: var(--body-muted);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.month-pagination__pages .cancel-button {
+    width: auto;
+    padding-inline: 12px;
+}
+
+.month-pagination__pages button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.expense-table .month-pagination-row > td {
+    white-space: normal;
+}
+
+.historical-summary-heading th {
+    padding: 10px 12px;
+    border-top: 2px solid var(--panel-border);
+    background: var(--subtle-surface);
+    color: var(--page-text);
+    text-align: start;
+}
+
 .subtotal td {
     background: var(--muted-surface);
     color: var(--page-text);
@@ -1640,8 +1735,13 @@ td.is-negative,
         display: block;
     }
 
-    .expense-table .allocation-detail-row > td::before {
+    .expense-table .allocation-detail-row > td::before,
+    .expense-table .month-pagination-row > td::before {
         content: none;
+    }
+
+    .expense-table .month-pagination-row > td {
+        display: block;
     }
 
     .movement-total {

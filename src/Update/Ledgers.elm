@@ -4,6 +4,7 @@ import Accounting
 import Json.Encode as Encode
 import Ledger
 import Model exposing (Model, StorageMode(..), ledgerNameFor, selectedLedgerId)
+import Pagination
 
 
 select : String -> Model -> Model
@@ -12,6 +13,8 @@ select ledgerId model =
         | currentLedgerId = ledgerId
         , ledgerName = ledgerNameFor ledgerId model.ledgers
         , ledgerLoadState = Ledger.Loading
+        , cashflowPagination = Pagination.initial
+        , invoicePagination = Pagination.initial
         , events = []
         , expenses = []
         , accounts = []

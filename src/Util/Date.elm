@@ -4,6 +4,7 @@ module Util.Date exposing
     , dateFromIso
     , dateToIso
     , formatDate
+    , formatMonth
     , pad2
     , weekStartIso
     )
@@ -67,6 +68,19 @@ formatDate dateDisplay iso =
 
                 LongDate ->
                     Calendar.formatWithLanguage spanish "EEEE d 'de' MMMM 'de' y" date
+
+
+formatMonth : String -> { name : String, short : String, year : String }
+formatMonth isoMonth =
+    case Calendar.fromIsoString (isoMonth ++ "-01") of
+        Ok date ->
+            { name = Calendar.formatWithLanguage spanish "MMMM" date
+            , short = Calendar.formatWithLanguage spanish "MMM" date
+            , year = Calendar.formatWithLanguage spanish "y" date
+            }
+
+        Err _ ->
+            { name = isoMonth, short = isoMonth, year = "" }
 
 
 spanish : Calendar.Language

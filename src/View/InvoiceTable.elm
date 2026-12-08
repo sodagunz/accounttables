@@ -1,22 +1,24 @@
 module View.InvoiceTable exposing (Config, view)
 
-import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), SortDirection, SortField, currencyToString, summarizeMoney)
-import Html exposing (Html, button, div, input, label, p, section, span, table, tbody, td, text, th, thead, tr)
+import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), SortDirection, SortField, currencyToString)
+import Html exposing (Html, button, div, input, label, p, section, span, table, tbody, td, text, tfoot, th, thead, tr)
 import Html.Attributes exposing (attribute, checked, class, classList, for, id, name, type_)
 import Html.Events exposing (onClick)
 import InvoiceAllocation exposing (DocumentStatus(..))
 import InvoiceReport
+import LedgerTotals
+import Pagination
 import Provider
 import Util.Date exposing (DateDisplay(..), formatDate)
 import Util.Format exposing (formatMoney, formatNumber)
 import View.AllocationDetail as AllocationDetail
+import View.MonthPagination as MonthPagination
 
 
 type alias Config msg =
-    { allMovements : List Movement
-    , invoices : List Movement
-    , relatedCashflows : List Movement
-    , cashflowMovements : List Movement
+    { invoices : List Movement
+    , pagination : MonthPagination.Config msg
+    , totals : LedgerTotals.Totals
     , accounts : List Account
     , filterWindow : FilterWindow
     , hiddenAccountIds : List String
@@ -70,90 +72,79 @@ view config =
 invoiceTableBody : Config msg -> Html msg
 invoiceTableBody config =
     let
-        hasContent : Bool
-        hasContent =
-            config.showOnlyCredit || not (List.isEmpty config.invoices) || not (List.isEmpty config.relatedCashflows)
+        sortedRows : List InvoiceReport.DocumentRow
+        sortedRows =
+            LedgerTotals.invoiceRowsFor config.invoices config.totals
+                |> List.sortBy (\document -> document.movement.date)
+
+        creditRows : List InvoiceReport.DocumentRow
+        creditRows =
+            List.filter AllocationDetail.hasInvoiceCredit sortedRows
+
+        filteredRows : List InvoiceReport.DocumentRow
+        filteredRows =
+            if config.showOnlyCredit then
+                creditRows
+
+            else
+                sortedRows
+
+        ( displayedRows, navigation ) =
+            MonthPagination.slice config.filterWindow config.pagination (.movement >> .date) filteredRows
+
+        creditCount : Int
+        creditCount =
+            creditRows
+                |> Pagination.rowsInMonth config.filterWindow config.pagination.months config.pagination.state (.movement >> .date)
+                |> List.length
     in
-    if hasContent then
-        let
-            report : InvoiceReport.Report
-            report =
-                InvoiceReport.build config.allMovements config.invoices config.relatedCashflows
-
-            sortedRows : List InvoiceReport.DocumentRow
-            sortedRows =
-                List.sortBy (\document -> document.movement.date) report.rows
-
-            creditRows : List InvoiceReport.DocumentRow
-            creditRows =
-                List.filter AllocationDetail.hasInvoiceCredit sortedRows
-
-            displayedRows : List InvoiceReport.DocumentRow
-            displayedRows =
-                if config.showOnlyCredit then
-                    creditRows
-
-                else
-                    sortedRows
-        in
-        div []
-            [ div [ class "segmented-control invoice-credit-filter", attribute "role" "group", attribute "aria-label" "Filtrar por saldo" ]
-                [ creditFilterOption config (not config.showOnlyCredit) "Todas"
-                , creditFilterOption config config.showOnlyCredit ("Con saldo a favor (" ++ String.fromInt (List.length creditRows) ++ ")")
-                ]
-            , if config.showOnlyCredit then
-                p [ class "invoice-credit-filter__note", attribute "role" "status" ]
-                    [ text
-                        (if List.isEmpty displayedRows then
+    div []
+        [ div [ class "segmented-control invoice-credit-filter", attribute "role" "group", attribute "aria-label" "Filtrar por saldo" ]
+            [ creditFilterOption config (not config.showOnlyCredit) "Todas"
+            , creditFilterOption config config.showOnlyCredit ("Con saldo a favor (" ++ String.fromInt creditCount ++ ")")
+            ]
+        , MonthPagination.monthControl config.pagination navigation
+        , if List.isEmpty displayedRows || config.showOnlyCredit then
+            p [ class "invoice-credit-filter__note", attribute "role" "status" ]
+                [ text
+                    (if List.isEmpty displayedRows then
+                        if config.showOnlyCredit then
                             "No hay facturas con saldo a favor en esta selección."
 
-                         else
-                            "El saldo a favor se aplica a nuevas facturas del mismo proveedor y en la misma divisa."
-                        )
-                    ]
+                        else
+                            "Todavía no hay facturas para este período."
 
-              else
-                text ""
-            , div [ class "table-wrap" ]
-                [ table [ class "expense-table invoice-table" ]
-                    [ thead []
-                        [ tr []
-                            [ th [] [ span [] [ text "Vencimiento" ] ]
-                            , th [] [ span [] [ text "Tipo" ] ]
-                            , th [] [ span [] [ text "Cuenta" ] ]
-                            , th [] [ span [] [ text "Número" ] ]
-                            , th [] [ span [] [ text "Proveedor" ] ]
-                            , th [] [ span [] [ text "Estado" ] ]
-                            , th [ class "numeric" ] [ span [] [ text "Ingresado" ] ]
-                            , th [ class "numeric" ] [ span [] [ text "Saldo" ] ]
-                            , th [ class "numeric" ] [ span [] [ text "Total" ] ]
-                            , th [ class "actions-header" ] [ span [] [ text "Acciones" ] ]
-                            ]
+                     else
+                        "El saldo a favor se aplica a nuevas facturas del mismo proveedor y en la misma divisa."
+                    )
+                ]
+
+          else
+            text ""
+        , div [ class "table-wrap" ]
+            [ table [ class "expense-table invoice-table" ]
+                [ thead []
+                    [ tr []
+                        [ th [] [ span [] [ text "Vencimiento" ] ]
+                        , th [] [ span [] [ text "Tipo" ] ]
+                        , th [] [ span [] [ text "Cuenta" ] ]
+                        , th [] [ span [] [ text "Número" ] ]
+                        , th [] [ span [] [ text "Proveedor" ] ]
+                        , th [] [ span [] [ text "Estado" ] ]
+                        , th [ class "numeric" ] [ span [] [ text "Ingresado" ] ]
+                        , th [ class "numeric" ] [ span [] [ text "Saldo" ] ]
+                        , th [ class "numeric" ] [ span [] [ text "Total" ] ]
+                        , th [ class "actions-header" ] [ span [] [ text "Acciones" ] ]
                         ]
-                    , tbody []
-                        (List.concatMap (\document -> AllocationDetail.withRow 10 config.allocationDetail document.movement.id (row config document)) displayedRows
-                            ++ (if config.showOnlyCredit then
-                                    []
-
-                                else
-                                    let
-                                        summary : InvoiceReport.Summary
-                                        summary =
-                                            report.summary
-                                    in
-                                    summaryRow "Total facturas" (text "Total facturas") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.facturasTotal) config.displayCurrency
-                                        ++ summaryRow "Total notas de crédito" (text "Total notas de crédito") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.creditNotesTotal) config.displayCurrency
-                                        ++ summaryRow "Total documentos" (text "Total documentos") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.documentsTotal) config.displayCurrency
-                                        ++ summaryRow summary.settlementContributionLabel (text summary.settlementContributionLabel) "subtotal" Nothing (valueForCurrency config.displayCurrency summary.settlementContribution) config.displayCurrency
-                                        ++ sharedSummaryRows config summary.payable
-                               )
-                        )
                     ]
+                , tbody []
+                    (List.concatMap (\document -> AllocationDetail.withRow 10 config.allocationDetail document.movement.id (row config document)) displayedRows
+                        ++ MonthPagination.pageRow 10 config.pagination navigation
+                    )
+                , tfoot [] (historicalSummaryRows config)
                 ]
             ]
-
-    else
-        p [ class "empty" ] [ text "Todavía no hay facturas para este período." ]
+        ]
 
 
 creditFilterOption : Config msg -> Bool -> String -> Html msg
@@ -301,9 +292,9 @@ formatTotal value currency =
         prefix ++ number
 
 
-summaryRow : String -> Html msg -> String -> Maybe msg -> Float -> Currency -> List (Html msg)
-summaryRow dataLabel labelContent rowClass onSelect value displayCurrency =
-    [ tr
+summaryRow : String -> String -> Maybe msg -> Float -> Currency -> Html msg
+summaryRow labelText rowClass onSelect value displayCurrency =
+    tr
         (class rowClass
             :: (case onSelect of
                     Just msg ->
@@ -313,7 +304,7 @@ summaryRow dataLabel labelContent rowClass onSelect value displayCurrency =
                         []
                )
         )
-        [ td [ attribute "colspan" "8", attribute "data-label" dataLabel ] [ labelContent ]
+        [ td [ attribute "colspan" "8", attribute "data-label" labelText ] [ text labelText ]
         , td
             [ attribute "data-label" "Total"
             , classList
@@ -324,49 +315,29 @@ summaryRow dataLabel labelContent rowClass onSelect value displayCurrency =
             [ text (formatTotal value displayCurrency) ]
         , td [] []
         ]
-    ]
 
 
-sharedSummaryRows : Config msg -> MoneyTotal -> List (Html msg)
-sharedSummaryRows config payable =
+historicalSummaryRows : Config msg -> List (Html msg)
+historicalSummaryRows config =
     let
-        cashOnHand : MoneyTotal
-        cashOnHand =
-            summarizeMoney config.cashflowMovements
+        summary : InvoiceReport.Summary
+        summary =
+            config.totals.invoiceReport.summary
 
-        total : MoneyTotal
-        total =
-            { ars = cashOnHand.ars + payable.ars
-            , usd = cashOnHand.usd + payable.usd
-            }
+        amountRow : String -> String -> Maybe msg -> MoneyTotal -> Html msg
+        amountRow labelText rowClass onSelect total =
+            summaryRow labelText rowClass onSelect (valueForCurrency config.displayCurrency total) config.displayCurrency
     in
-    summaryRow
-        "Saldo pendiente (facturas)"
-        (text "Saldo pendiente (facturas)")
-        "summary-divider subtotal"
-        Nothing
-        (valueForCurrency config.displayCurrency payable)
-        config.displayCurrency
-        ++ summaryRow
-            "Saldo de caja (movimientos)"
-            (text "Saldo de caja (movimientos)")
-            "subtotal clickable-summary-row"
-            (Just config.onSelectMovementsView)
-            (valueForCurrency config.displayCurrency cashOnHand)
-            config.displayCurrency
-        ++ [ tr [ class "grand-total" ]
-                [ td [ attribute "colspan" "8", attribute "data-label" "Posición neta" ] [ text "Posición neta" ]
-                , td
-                    [ attribute "data-label" "Posición neta"
-                    , classList
-                        [ ( "numeric", True )
-                        , ( "is-negative", valueForCurrency config.displayCurrency total < 0 )
-                        ]
-                    ]
-                    [ text (formatTotal (valueForCurrency config.displayCurrency total) config.displayCurrency) ]
-                , td [] []
-                ]
-           ]
+    [ tr [ class "historical-summary-heading" ]
+        [ th [ attribute "colspan" "10" ] [ text LedgerTotals.heading ] ]
+    , amountRow "Total facturas" "subtotal" Nothing summary.facturasTotal
+    , amountRow "Total notas de crédito" "subtotal" Nothing summary.creditNotesTotal
+    , amountRow "Total documentos" "subtotal" Nothing summary.documentsTotal
+    , amountRow summary.settlementContributionLabel "subtotal" Nothing summary.settlementContribution
+    , amountRow "Saldo pendiente (facturas)" "summary-divider subtotal" Nothing summary.payable
+    , amountRow "Saldo de caja (movimientos)" "subtotal clickable-summary-row" (Just config.onSelectMovementsView) config.totals.cashOnHand
+    , amountRow "Posición neta" "grand-total" Nothing config.totals.netPosition
+    ]
 
 
 filterControls : Config msg -> Html msg

@@ -3,9 +3,12 @@ module InvoiceReportTest exposing (suite)
 import Accounting exposing (Currency(..), Movement, MovementType(..))
 import Allocation exposing (AllocationIntent, AllocationStrategy(..), TargetSelectionSource(..))
 import Expect
+import Export
 import Html exposing (table, tbody, td, text, tr)
 import Html.Attributes
 import InvoiceReport
+import Json.Decode as Decode
+import LedgerTotals
 import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
 import Test.Html.Query as Query
@@ -44,6 +47,45 @@ suite =
 
                     _ ->
                         Expect.fail "Expected one invoice report row"
+        , test "historical totals and export footer include hidden accounts and dates, but not deleted movements" <|
+            \_ ->
+                let
+                    oldInvoice : Movement
+                    oldInvoice =
+                        movement "old" SupplierInvoiceMovement "supplier" USD 100 1000 "2025-01-15" Nothing
+
+                    visibleInvoice : Movement
+                    visibleInvoice =
+                        movement "new" SupplierInvoiceMovement "other-supplier" USD 50 1000 "2026-06-15" Nothing
+
+                    payment : Movement
+                    payment =
+                        movement "pay" ExpenseMovement "supplier" USD 40 1000 "2025-01-16" (intent [ oldInvoice.id ])
+
+                    income : Movement
+                    income =
+                        movement "income" IncomeMovement "hidden-account" USD 200 1000 "2025-01-17" Nothing
+
+                    totals : LedgerTotals.Totals
+                    totals =
+                        LedgerTotals.build [ oldInvoice, visibleInvoice, payment, income, { income | id = "deleted", deletedAt = Just "2025-02-01" } ]
+
+                    exportedRows : Result Decode.Error (List (List String))
+                    exportedRows =
+                        Export.invoiceTablePayload Export.Csv NumericDate "2026-06-15" [ visibleInvoice ] totals
+                            |> Decode.decodeValue (Decode.field "rows" (Decode.list (Decode.field "cells" (Decode.list Decode.string))))
+                in
+                Expect.all
+                    [ \_ -> LedgerTotals.invoiceRowsFor [ visibleInvoice ] totals |> List.map (.movement >> .id) |> Expect.equal [ "new" ]
+                    , \_ -> Expect.within (Expect.Absolute 0.0001) -110 totals.invoiceReport.summary.payable.usd
+                    , \_ -> Expect.within (Expect.Absolute 0.0001) 160 totals.cashOnHand.usd
+                    , \_ -> Expect.within (Expect.Absolute 0.0001) 50 totals.netPosition.usd
+                    , \_ ->
+                        exportedRows
+                            |> Result.map (List.filter (\row -> List.head row == Just "Posición neta") >> List.filterMap (List.reverse >> List.head))
+                            |> Expect.equal (Ok [ "U$D 50,00" ])
+                    ]
+                    ()
         , test "shows overpayment as credit without changing the signed report balance" <|
             \_ ->
                 let

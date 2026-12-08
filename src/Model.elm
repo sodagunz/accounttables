@@ -33,6 +33,7 @@ import InvoiceReport
 import Ledger exposing (LoadState(..))
 import Pagination
 import Provider exposing (Provider)
+import Set
 import Time
 import Util.Date exposing (DateDisplay(..))
 
@@ -187,7 +188,7 @@ resetPages model =
 
 visibleMovements : Model -> List Movement
 visibleMovements model =
-    Accounting.filteredMovements { model | expenses = activeMovements model.expenses }
+    Accounting.filteredMovements { model | expenses = movementsForActiveAccounts model }
         |> List.filter (\e -> not (List.member e.accountId model.hiddenAccountIds))
         |> Accounting.sortMovements model.sortField model.sortDirection
 
@@ -264,7 +265,7 @@ settlementMovements model =
     let
         movements : List Movement
         movements =
-            activeMovements model.expenses |> withInheritedProviders model
+            movementsForActiveAccounts model |> withInheritedProviders model
 
         documents : List Movement
         documents =
@@ -392,6 +393,17 @@ activeAccountsFromList accounts =
 activeMovements : List Movement -> List Movement
 activeMovements movements =
     List.filter (\movement -> movement.deletedAt == Nothing) movements
+
+
+movementsForActiveAccounts : Model -> List Movement
+movementsForActiveAccounts model =
+    let
+        activeIds : Set.Set String
+        activeIds =
+            activeAccounts model |> List.map .id |> Set.fromList
+    in
+    activeMovements model.expenses
+        |> List.filter (\movement -> Set.member movement.accountId activeIds)
 
 
 ensureSelectedAccount : Model -> Model

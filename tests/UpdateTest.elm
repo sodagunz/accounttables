@@ -9,6 +9,7 @@ import InvoiceAllocation
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Ledger exposing (LoadState(..))
+import LedgerTotals
 import Model exposing (StorageMode(..))
 import Projector
 import Provider
@@ -305,6 +306,7 @@ suite =
                         { initialModel
                             | events = [ providerEvent 0 "pending" "Otro", providerEvent 8 "a" "Alfa", providerEvent 3 "z" "Zeta" ]
                             , expenses = invoices
+                            , accounts = [ sampleAccount ]
                         }
 
                     expected : List ( String, Maybe String )
@@ -375,7 +377,7 @@ suite =
                     raw =
                         [ factoryInvoice, otherInvoice, { payment | id = "known", allocationIntent = singleIntent }, { payment | id = "ambiguous", allocationIntent = multipleIntent } ]
                 in
-                Model.settlementMovements { initialModel | expenses = raw }
+                Model.settlementMovements { initialModel | expenses = raw, accounts = [ sampleAccount ] }
                     |> List.drop 2
                     |> List.map .provider
                     |> Expect.equal [ factoryInvoice.provider, Nothing ]
@@ -397,7 +399,7 @@ suite =
 
                     model : Model.Model
                     model =
-                        { initialModel | expenses = raw }
+                        { initialModel | expenses = raw, accounts = [ sampleAccount ] }
 
                     settled : List Accounting.Movement
                     settled =
@@ -413,6 +415,40 @@ suite =
                         Accounting.movementToForm payment
                             |> .relatedToInvoice
                             |> Expect.equal True
+                    ]
+                    ()
+        , test "deactivated accounts contribute neither cash nor settlements while view filters do not change totals" <|
+            \_ ->
+                let
+                    payment : Accounting.Movement
+                    payment =
+                        { sampleMovement
+                            | accountId = "inactive"
+                            , inputCurrency = Accounting.USD
+                            , inputAmount = 100
+                            , ars = -100000
+                            , usd = -100
+                            , provider = sampleInvoice.provider
+                            , relatedToInvoice = True
+                        }
+
+                    model : Model.Model
+                    model =
+                        { initialModel
+                            | accounts = [ sampleAccount, { id = "inactive", name = "Inactive", deletedAt = Just "2026-06-20" } ]
+                            , expenses = [ sampleInvoice, payment, { payment | id = "unknown-account", accountId = "missing" } ]
+                        }
+
+                    totals : LedgerTotals.Totals
+                    totals =
+                        LedgerTotals.build (Model.settlementMovements { model | hiddenAccountIds = [ sampleAccount.id ] })
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [] (Model.visibleCashflowMovements model)
+                    , \_ -> Expect.equal [ sampleInvoice.id ] (List.map (.movement >> .id) totals.invoiceReport.rows)
+                    , \_ -> Expect.equal [] totals.invoiceReport.allocations
+                    , \_ -> Expect.within (Expect.Absolute 0.0001) 0 totals.cashOnHand.usd
+                    , \_ -> Expect.within (Expect.Absolute 0.0001) -100 totals.netPosition.usd
                     ]
                     ()
         , test "ensureLocalLedger activates the browser-local ledger" <|

@@ -58,6 +58,8 @@ type alias Model =
     , showExchangeRateColumn : Bool
     , migrationState : MigrationState
     , viewMode : ViewMode
+    , showOnlyInvoiceCredit : Bool
+    , movementDetailPath : List String
     , colorScheme : ColorScheme
     }
 
@@ -136,6 +138,8 @@ initial =
     , showExchangeRateColumn = False
     , migrationState = NoMigration
     , viewMode = CashflowView
+    , showOnlyInvoiceCredit = False
+    , movementDetailPath = []
     , colorScheme = LightScheme
     }
 

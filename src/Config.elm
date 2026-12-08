@@ -47,6 +47,10 @@ type alias Messages msg =
     , exportInvoicesCsv : msg
     , exportInvoicesXlsx : msg
     , selectViewMode : ViewMode -> msg
+    , toggleInvoiceCreditFilter : msg
+    , inspectMovement : String -> msg
+    , backFromMovementDetail : msg
+    , toggleMovementDetail : String -> msg
     , deleteMovement : String -> msg
     , editMovement : String -> msg
     , selectLedger : String -> msg
@@ -104,6 +108,10 @@ view messages =
     , onExportInvoicesCsv = messages.exportInvoicesCsv
     , onExportInvoicesXlsx = messages.exportInvoicesXlsx
     , onSelectViewMode = messages.selectViewMode
+    , onToggleInvoiceCreditFilter = messages.toggleInvoiceCreditFilter
+    , onInspectMovement = messages.inspectMovement
+    , onBackFromMovementDetail = messages.backFromMovementDetail
+    , onToggleMovementDetail = messages.toggleMovementDetail
     , onDeleteMovement = messages.deleteMovement
     , onEditMovement = messages.editMovement
     , onSelectLedger = messages.selectLedger

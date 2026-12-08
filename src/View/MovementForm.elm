@@ -10,6 +10,7 @@ import InvoiceReport
 import Time
 import Util.Date as Date
 import Util.Format exposing (formatMoney, formatNumber)
+import View.AllocationDetail as AllocationDetail
 
 
 type alias Config msg =
@@ -642,9 +643,9 @@ allocationTargetRow config documentRow =
             , span [ class "allocation-target-row__meta" ]
                 [ text
                     ("Estado: "
-                        ++ documentRow.statusLabel
-                        ++ " · Pendiente: "
-                        ++ formatMoney documentRow.settlement.currency documentRow.settlement.remainingDue
+                        ++ AllocationDetail.statusLabel documentRow
+                        ++ " · "
+                        ++ AllocationDetail.balanceLabel documentRow
                     )
                 ]
             ]

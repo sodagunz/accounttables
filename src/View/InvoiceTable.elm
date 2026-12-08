@@ -8,6 +8,7 @@ import InvoiceAllocation exposing (DocumentStatus(..))
 import InvoiceReport
 import Util.Date exposing (DateDisplay(..), formatDate)
 import Util.Format exposing (formatMoney, formatNumber)
+import View.AllocationDetail as AllocationDetail
 
 
 type alias Config msg =
@@ -31,6 +32,9 @@ type alias Config msg =
     , onExportXlsx : msg
     , onDelete : String -> msg
     , onEdit : String -> msg
+    , allocationDetail : AllocationDetail.Config msg
+    , showOnlyCredit : Bool
+    , onToggleOnlyCredit : msg
     , onSelectMovementsView : msg
     }
 
@@ -67,7 +71,7 @@ invoiceTableBody config =
     let
         hasContent : Bool
         hasContent =
-            not (List.isEmpty config.invoices) || not (List.isEmpty config.relatedCashflows)
+            config.showOnlyCredit || not (List.isEmpty config.invoices) || not (List.isEmpty config.relatedCashflows)
     in
     if hasContent then
         let
@@ -79,12 +83,37 @@ invoiceTableBody config =
             sortedRows =
                 List.sortBy (\document -> document.movement.date) report.rows
 
-            summary : InvoiceReport.Summary
-            summary =
-                report.summary
+            creditRows : List InvoiceReport.DocumentRow
+            creditRows =
+                List.filter AllocationDetail.hasInvoiceCredit sortedRows
+
+            displayedRows : List InvoiceReport.DocumentRow
+            displayedRows =
+                if config.showOnlyCredit then
+                    creditRows
+
+                else
+                    sortedRows
         in
         div []
-            [ div [ class "table-wrap" ]
+            [ div [ class "segmented-control invoice-credit-filter", attribute "role" "group", attribute "aria-label" "Filtrar por saldo" ]
+                [ creditFilterOption config (not config.showOnlyCredit) "Todas"
+                , creditFilterOption config config.showOnlyCredit ("Con saldo a favor (" ++ String.fromInt (List.length creditRows) ++ ")")
+                ]
+            , if config.showOnlyCredit then
+                p [ class "invoice-credit-filter__note", attribute "role" "status" ]
+                    [ text
+                        (if List.isEmpty displayedRows then
+                            "No hay facturas con saldo a favor en esta selección."
+
+                         else
+                            "El saldo a favor no se aplica automáticamente a otras facturas."
+                        )
+                    ]
+
+              else
+                text ""
+            , div [ class "table-wrap" ]
                 [ table [ class "expense-table invoice-table" ]
                     [ thead []
                         [ tr []
@@ -95,18 +124,28 @@ invoiceTableBody config =
                             , th [] [ span [] [ text "Descripción" ] ]
                             , th [] [ span [] [ text "Estado" ] ]
                             , th [ class "numeric" ] [ span [] [ text "Ingresado" ] ]
-                            , th [ class "numeric" ] [ span [] [ text "Pendiente" ] ]
+                            , th [ class "numeric" ] [ span [] [ text "Saldo" ] ]
                             , th [ class "numeric" ] [ span [] [ text "Total" ] ]
-                            , th [ class "actions-header" ] [ span [] [ text "Editar/Borrar" ] ]
+                            , th [ class "actions-header" ] [ span [] [ text "Acciones" ] ]
                             ]
                         ]
                     , tbody []
-                        (List.map (row config.dateDisplay config.displayCurrency config.onEdit config.onDelete) sortedRows
-                            ++ summaryRow "Total facturas" (text "Total facturas") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.facturasTotal) config.displayCurrency
-                            ++ summaryRow "Total notas de crédito" (text "Total notas de crédito") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.creditNotesTotal) config.displayCurrency
-                            ++ summaryRow "Total documentos" (text "Total documentos") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.documentsTotal) config.displayCurrency
-                            ++ summaryRow summary.settlementContributionLabel (text summary.settlementContributionLabel) "subtotal" Nothing (valueForCurrency config.displayCurrency summary.settlementContribution) config.displayCurrency
-                            ++ sharedSummaryRows config summary.payable
+                        (List.concatMap (\document -> AllocationDetail.withRow 10 config.allocationDetail document.movement.id (row config document)) displayedRows
+                            ++ (if config.showOnlyCredit then
+                                    []
+
+                                else
+                                    let
+                                        summary : InvoiceReport.Summary
+                                        summary =
+                                            report.summary
+                                    in
+                                    summaryRow "Total facturas" (text "Total facturas") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.facturasTotal) config.displayCurrency
+                                        ++ summaryRow "Total notas de crédito" (text "Total notas de crédito") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.creditNotesTotal) config.displayCurrency
+                                        ++ summaryRow "Total documentos" (text "Total documentos") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.documentsTotal) config.displayCurrency
+                                        ++ summaryRow summary.settlementContributionLabel (text summary.settlementContributionLabel) "subtotal" Nothing (valueForCurrency config.displayCurrency summary.settlementContribution) config.displayCurrency
+                                        ++ sharedSummaryRows config summary.payable
+                               )
                         )
                     ]
                 ]
@@ -116,8 +155,34 @@ invoiceTableBody config =
         p [ class "empty" ] [ text "Todavía no hay facturas para este período." ]
 
 
-row : DateDisplay -> Currency -> (String -> msg) -> (String -> msg) -> InvoiceReport.DocumentRow -> Html msg
-row dateDisplay displayCurrency onEdit onDelete documentRow =
+creditFilterOption : Config msg -> Bool -> String -> Html msg
+creditFilterOption config selected labelText =
+    button
+        ([ type_ "button"
+         , classList
+            [ ( "segmented-control__option", True )
+            , ( "segmented-control__option--active", selected )
+            ]
+         , attribute "aria-pressed"
+            (if selected then
+                "true"
+
+             else
+                "false"
+            )
+         ]
+            ++ (if selected then
+                    []
+
+                else
+                    [ onClick config.onToggleOnlyCredit ]
+               )
+        )
+        [ text labelText ]
+
+
+row : Config msg -> InvoiceReport.DocumentRow -> Html msg
+row config documentRow =
     let
         movement : Movement
         movement =
@@ -147,8 +212,8 @@ row dateDisplay displayCurrency onEdit onDelete documentRow =
                 _ ->
                     ""
     in
-    tr []
-        [ td [ attribute "data-label" "Vencimiento" ] [ text (formatDate dateDisplay movement.date) ]
+    tr [ classList [ ( "has-allocation-detail", AllocationDetail.isExpanded config.allocationDetail movement.id ) ] ]
+        [ td [ attribute "data-label" "Vencimiento" ] [ text (formatDate config.dateDisplay movement.date) ]
         , td [ attribute "data-label" "Tipo" ] [ text typeLabel ]
         , td [ attribute "data-label" "Cuenta" ] [ text movement.accountName ]
         , td [ attribute "data-label" "Número" ] [ text (movement.documentNumber |> Maybe.withDefault "-") ]
@@ -157,32 +222,34 @@ row dateDisplay displayCurrency onEdit onDelete documentRow =
             [ span
                 [ classList
                     [ ( "invoice-status", True )
-                    , ( statusClass documentRow.settlement.status, True )
+                    , ( statusClass documentRow.settlement.status, not (AllocationDetail.hasInvoiceCredit documentRow) )
+                    , ( "invoice-balance--credit", AllocationDetail.hasInvoiceCredit documentRow )
                     ]
                 ]
-                [ text documentRow.statusLabel ]
+                [ text (AllocationDetail.statusLabel documentRow) ]
             ]
         , td [ attribute "data-label" "Ingresado", class "numeric" ] [ text (formatMoney movement.inputCurrency displayAmount) ]
         , td
-            [ attribute "data-label" "Pendiente"
+            [ attribute "data-label" "Saldo"
             , classList
                 [ ( "numeric", True )
-                , ( "is-negative", documentRow.settlement.remainingDue < 0 )
+                , ( "invoice-balance--credit", AllocationDetail.hasInvoiceCredit documentRow )
                 ]
             ]
-            [ text (formatMoney documentRow.settlement.currency documentRow.settlement.remainingDue) ]
-        , td [ attribute "data-label" "Total", class "numeric" ] [ text (formatNumber (valueForCurrency displayCurrency movement)) ]
+            [ text (AllocationDetail.balanceLabel documentRow) ]
+        , td [ attribute "data-label" "Total", class "numeric" ] [ text (formatNumber (valueForCurrency config.displayCurrency movement)) ]
         , td [ class "action-cell", attribute "data-label" "" ]
-            [ button
+            [ AllocationDetail.inspectButton config.allocationDetail movement.id "Ver detalle"
+            , button
                 [ type_ "button"
                 , class "edit-button"
-                , onClick (onEdit movement.id)
+                , onClick (config.onEdit movement.id)
                 ]
                 [ text "✎" ]
             , button
                 [ type_ "button"
                 , class "delete-button"
-                , onClick (onDelete movement.id)
+                , onClick (config.onDelete movement.id)
                 ]
                 [ text "×" ]
             ]

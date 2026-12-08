@@ -4,6 +4,7 @@ import Accounting exposing (FilterWindow, SortField)
 import Api.Dolar exposing (ExchangeRateStatus(..))
 import Auth
 import Browser
+import Browser.Dom
 import Config
 import Export
 import Flags
@@ -74,6 +75,11 @@ type Msg
     | SkipLocalMigration
     | ToggleColorScheme
     | SelectViewMode Model.ViewMode
+    | ToggleInvoiceCreditFilter
+    | InspectMovement String
+    | BackFromMovementDetail
+    | ToggleMovementDetail String
+    | MovementDetailFocused
 
 
 port exportTable : Encode.Value -> Cmd msg
@@ -317,7 +323,7 @@ update msg model =
             ( Tuple.first deleteResult, payloadCmd deleteAccount (Tuple.second deleteResult) )
 
         SelectLedger ledgerId ->
-            ( Ledgers.select ledgerId model
+            ( Ledgers.select ledgerId { model | movementDetailPath = [], showOnlyInvoiceCredit = False }
             , loadLedgerData (Ledger.encodeLedgerRequest ledgerId)
             )
 
@@ -449,7 +455,40 @@ update msg model =
             )
 
         SelectViewMode viewMode ->
-            ( { model | viewMode = viewMode }, Cmd.none )
+            ( { model | viewMode = viewMode, movementDetailPath = [] }, Cmd.none )
+
+        ToggleInvoiceCreditFilter ->
+            ( { model | showOnlyInvoiceCredit = not model.showOnlyInvoiceCredit }, Cmd.none )
+
+        InspectMovement movementId ->
+            ( { model | movementDetailPath = movementId :: model.movementDetailPath }
+            , focusMovementDetail "movement-allocation-detail"
+            )
+
+        BackFromMovementDetail ->
+            ( { model | movementDetailPath = List.drop 1 model.movementDetailPath }
+            , focusMovementDetail "movement-allocation-detail"
+            )
+
+        ToggleMovementDetail movementId ->
+            let
+                path : List String
+                path =
+                    if (model.movementDetailPath |> List.reverse |> List.head) == Just movementId then
+                        []
+
+                    else
+                        [ movementId ]
+            in
+            ( { model | movementDetailPath = path }, focusMovementDetail ("inspect-" ++ movementId) )
+
+        MovementDetailFocused ->
+            ( model, Cmd.none )
+
+
+focusMovementDetail : String -> Cmd Msg
+focusMovementDetail elementId =
+    Browser.Dom.focus elementId |> Task.attempt (always MovementDetailFocused)
 
 
 type alias ExchangeRatePayload =
@@ -587,6 +626,10 @@ messages =
     , exportInvoicesCsv = ExportInvoicesCsv
     , exportInvoicesXlsx = ExportInvoicesXlsx
     , selectViewMode = SelectViewMode
+    , toggleInvoiceCreditFilter = ToggleInvoiceCreditFilter
+    , inspectMovement = InspectMovement
+    , backFromMovementDetail = BackFromMovementDetail
+    , toggleMovementDetail = ToggleMovementDetail
     , deleteMovement = DeleteMovement
     , editMovement = EditMovement
     , selectLedger = SelectLedger

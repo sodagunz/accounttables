@@ -50,6 +50,7 @@ const app = Elm.Main.init({
 setupFirebaseAuth(app);
 setupLastAccountStorage(app);
 
+
 app.ports.focusAccountTool.subscribe(() => {
   focusAccountTool();
 });

@@ -6,6 +6,7 @@ import Html.Attributes exposing (attribute, checked, class, classList, for, id, 
 import Html.Events exposing (onClick)
 import Util.Date exposing (DateDisplay(..), formatDate)
 import Util.Format exposing (formatMoney, formatNumber)
+import View.AllocationDetail as AllocationDetail
 
 
 type alias Config msg =
@@ -31,6 +32,7 @@ type alias Config msg =
     , onExportXlsx : msg
     , onDelete : String -> msg
     , onEdit : String -> msg
+    , allocationDetail : AllocationDetail.Config msg
     , onSelectInvoiceView : msg
     }
 
@@ -73,6 +75,10 @@ expenseTableBody config =
             visibleAccounts : List Account
             visibleAccounts =
                 List.filter (\a -> not (List.member a.id config.hiddenAccountIds)) config.accounts
+
+            columns : Int
+            columns =
+                5 + List.length (List.filter identity [ config.showInputAmountColumn, config.showExchangeRateColumn ])
         in
         div []
             [ div [ class "table-wrap" ]
@@ -115,7 +121,10 @@ expenseTableBody config =
                                    ]
                             )
                         ]
-                    , tbody [] (List.map (movementRow config.dateDisplay config.displayCurrency config.showInputAmountColumn config.showExchangeRateColumn config.onEdit config.onDelete) config.expenses ++ subtotalRows config visibleAccounts)
+                    , tbody []
+                        (List.concatMap (\movement -> AllocationDetail.withRow columns config.allocationDetail movement.id (movementRow config movement)) config.expenses
+                            ++ subtotalRows config visibleAccounts
+                        )
                     ]
                 ]
             ]
@@ -267,30 +276,42 @@ exportControls config =
         ]
 
 
-movementRow : DateDisplay -> Currency -> Bool -> Bool -> (String -> msg) -> (String -> msg) -> Movement -> Html msg
-movementRow dateDisplay displayCurrency showInputAmountColumn showExchangeRateColumn onEdit onDelete movement =
+movementRow : Config msg -> Movement -> Html msg
+movementRow config movement =
     let
         totalValue : Float
         totalValue =
-            valueForCurrency displayCurrency movement
+            valueForCurrency config.displayCurrency movement
 
         isConverted : Bool
         isConverted =
-            movement.inputCurrency /= displayCurrency
+            movement.inputCurrency /= config.displayCurrency
+
+        hasInvoiceLink : Bool
+        hasInvoiceLink =
+            isInvoiceRelatedCashflow movement || movement.allocationIntent /= Nothing
     in
-    tr []
-        ([ td [ attribute "data-label" "Fecha" ] [ text (formatDate dateDisplay movement.date) ]
+    tr [ classList [ ( "has-allocation-detail", AllocationDetail.isExpanded config.allocationDetail movement.id ) ] ]
+        ([ td [ attribute "data-label" "Fecha" ] [ text (formatDate config.dateDisplay movement.date) ]
          , td [ attribute "data-label" "Cuenta" ] [ text movement.accountName ]
          , td [ attribute "data-label" "Descripción" ]
             [ span [] [ text (descriptionDisplay movement) ]
-            , if isInvoiceRelatedCashflow movement then
-                span [ class "invoice-badge" ] [ text "Factura" ]
+            , if hasInvoiceLink then
+                span [ class "invoice-badge" ]
+                    [ text
+                        (if movement.movementType == IncomeMovement then
+                            "Relacionado con nota de crédito"
+
+                         else
+                            "Relacionado con factura"
+                        )
+                    ]
 
               else
                 text ""
             ]
          ]
-            ++ (if showInputAmountColumn then
+            ++ (if config.showInputAmountColumn then
                     let
                         displayAmount : Float
                         displayAmount =
@@ -312,7 +333,7 @@ movementRow dateDisplay displayCurrency showInputAmountColumn showExchangeRateCo
                 else
                     []
                )
-            ++ (if showExchangeRateColumn then
+            ++ (if config.showExchangeRateColumn then
                     [ td [ attribute "data-label" "Cotización", class "numeric" ] [ text (formatMoney ARS movement.exchangeRate) ] ]
 
                 else
@@ -328,7 +349,7 @@ movementRow dateDisplay displayCurrency showInputAmountColumn showExchangeRateCo
                             , ( "movement-total--converted", isConverted )
                             ]
                         ]
-                        [ span [ class "movement-total__value" ] [ text (formatMoney displayCurrency totalValue) ]
+                        [ span [ class "movement-total__value" ] [ text (formatMoney config.displayCurrency totalValue) ]
                         , if isConverted then
                             span [ class "movement-total__badge" ] [ text ("Convertido a " ++ formatNumber movement.exchangeRate ++ " ARS/USD") ]
 
@@ -337,16 +358,21 @@ movementRow dateDisplay displayCurrency showInputAmountColumn showExchangeRateCo
                         ]
                     ]
                , td [ class "action-cell", attribute "data-label" "" ]
-                    [ button
+                    [ if hasInvoiceLink then
+                        AllocationDetail.inspectButton config.allocationDetail movement.id "Ver aplicaciones"
+
+                      else
+                        text ""
+                    , button
                         [ type_ "button"
                         , class "edit-button"
-                        , onClick (onEdit movement.id)
+                        , onClick (config.onEdit movement.id)
                         ]
                         [ text "✎" ]
                     , button
                         [ type_ "button"
                         , class "delete-button"
-                        , onClick (onDelete movement.id)
+                        , onClick (config.onDelete movement.id)
                         ]
                         [ text "×" ]
                     ]

@@ -30,6 +30,7 @@ import Api.Dolar exposing (ExchangeRateStatus(..))
 import Auth exposing (AuthState(..))
 import Dict
 import Events exposing (Event)
+import InvoiceReport
 import Ledger exposing (LoadState(..))
 import Pagination
 import Provider exposing (Provider)
@@ -70,7 +71,7 @@ type alias Model =
     , viewMode : ViewMode
     , cashflowPagination : Pagination.State
     , invoicePagination : Pagination.State
-    , showOnlyInvoiceCredit : Bool
+    , invoiceFilter : InvoiceReport.DocumentFilter
     , movementDetailPath : List String
     , colorScheme : ColorScheme
     }
@@ -152,7 +153,7 @@ initial =
     , viewMode = CashflowView
     , cashflowPagination = Pagination.initial
     , invoicePagination = Pagination.initial
-    , showOnlyInvoiceCredit = False
+    , invoiceFilter = InvoiceReport.PendingDocuments
     , movementDetailPath = []
     , colorScheme = LightScheme
     }

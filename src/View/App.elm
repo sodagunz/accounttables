@@ -5,6 +5,7 @@ import Auth exposing (AuthState(..))
 import Html exposing (Html, button, div, h1, header, label, main_, option, p, section, select, span, strong, text)
 import Html.Attributes exposing (attribute, class, classList, type_, value)
 import Html.Events exposing (onClick, onInput)
+import InvoiceReport
 import Ledger
 import LedgerTotals
 import Model exposing (ColorScheme(..), MigrationState(..), Model, StorageMode(..), ViewMode(..))
@@ -65,7 +66,7 @@ type alias Config msg =
     , onExportInvoicesCsv : msg
     , onExportInvoicesXlsx : msg
     , onSelectViewMode : ViewMode -> msg
-    , onToggleInvoiceCreditFilter : msg
+    , onSelectInvoiceFilter : InvoiceReport.DocumentFilter -> msg
     , onInspectMovement : String -> msg
     , onBackFromMovementDetail : msg
     , onToggleMovementDetail : String -> msg
@@ -194,20 +195,17 @@ view config model =
                                 , hiddenAccountIds = model.hiddenAccountIds
                                 , dateDisplay = model.dateDisplay
                                 , displayCurrency = model.displayCurrency
-                                , sortField = model.sortField
-                                , sortDirection = model.sortDirection
                                 , onSelectFilter = config.onSelectFilter
                                 , onToggleAccount = config.onToggleAccountFilter
                                 , onSelectDateDisplay = config.onSelectDateDisplay
                                 , onSelectDisplayCurrency = config.onSelectDisplayCurrency
-                                , onSelectSort = config.onSelectSort
                                 , onExportCsv = config.onExportInvoicesCsv
                                 , onExportXlsx = config.onExportInvoicesXlsx
                                 , onDelete = config.onDeleteMovement
                                 , onEdit = config.onEditMovement
                                 , allocationDetail = allocationDetail
-                                , showOnlyCredit = model.showOnlyInvoiceCredit
-                                , onToggleOnlyCredit = config.onToggleInvoiceCreditFilter
+                                , documentFilter = model.invoiceFilter
+                                , onSelectDocumentFilter = config.onSelectInvoiceFilter
                                 , onSelectMovementsView = config.onSelectViewMode CashflowView
                                 }
                     ]

@@ -6,7 +6,8 @@ import Expect
 import Export
 import Html exposing (table, tbody, td, text, tr)
 import Html.Attributes
-import InvoiceReport
+import InvoiceAllocation exposing (DocumentStatus(..))
+import InvoiceReport exposing (DocumentFilter(..))
 import Json.Decode as Decode
 import LedgerTotals
 import Test exposing (Test, describe, test)
@@ -20,7 +21,32 @@ import View.AllocationDetail as AllocationDetail
 suite : Test
 suite =
     describe "InvoiceReport"
-        [ test "uses ledger-wide allocations for period invoice status and remaining due" <|
+        [ test "the default document list keeps balances to act on and sorts by due date newest first" <|
+            \_ ->
+                let
+                    rows : List InvoiceReport.DocumentRow
+                    rows =
+                        [ document "pending" SupplierInvoiceMovement "2026-03-01" Pending
+                        , document "paid" SupplierInvoiceMovement "2026-03-12" FullySettled
+                        , document "credit" SupplierInvoiceMovement "2026-03-08" OverSettled
+                        , document "partial" SupplierInvoiceMovement "2026-03-06" PartiallySettled
+                        , document "applied" SupplierCreditNoteMovement "2026-03-15" FullySettled
+                        , document "open-note" SupplierCreditNoteMovement "2026-03-05" Pending
+                        , document "partial-note" SupplierCreditNoteMovement "2026-03-04" PartiallySettled
+                        , document "excess-note" SupplierCreditNoteMovement "2026-03-13" OverSettled
+                        ]
+
+                    ids : DocumentFilter -> List String
+                    ids filter =
+                        InvoiceReport.selectRows filter rows |> List.map (.movement >> .id)
+                in
+                Expect.all
+                    [ \_ -> Expect.equal [ "credit", "partial", "open-note", "partial-note", "pending" ] (ids PendingDocuments)
+                    , \_ -> Expect.equal [ "applied", "excess-note", "paid", "credit", "partial", "open-note", "partial-note", "pending" ] (ids AllDocuments)
+                    , \_ -> Expect.equal [ "credit" ] (ids CreditInvoices)
+                    ]
+                    ()
+        , test "uses ledger-wide allocations for period invoice status and remaining due" <|
             \_ ->
                 let
                     invoice : Movement
@@ -104,7 +130,7 @@ suite =
                 case report.rows of
                     [ row ] ->
                         Expect.all
-                            [ \_ -> Expect.equal True (AllocationDetail.hasInvoiceCredit row)
+                            [ \_ -> Expect.equal True (InvoiceReport.hasInvoiceCredit row)
                             , \_ -> Expect.equal "Saldo a favor" (AllocationDetail.statusLabel row)
                             , \_ -> Expect.equal "A favor · U$D 25,00" (AllocationDetail.balanceLabel row)
                             , \_ -> Expect.within (Expect.Absolute 0.0001) -25 row.settlement.remainingDue
@@ -292,6 +318,22 @@ suite =
 withProvider : Movement -> Movement
 withProvider base =
     { base | provider = Just { id = "provider", name = "Supplier" } }
+
+
+document : String -> MovementType -> String -> DocumentStatus -> InvoiceReport.DocumentRow
+document movementId movementType date status =
+    { movement = movement movementId movementType "supplier" USD 100 1000 date Nothing
+    , settlement =
+        { movementId = movementId
+        , currency = USD
+        , nominalAmount = 100
+        , allocatedAmount = 0
+        , remainingDue = 100
+        , status = status
+        }
+    , statusLabel = ""
+    , remainingTotal = { ars = 0, usd = 0 }
+    }
 
 
 detailConfig : List Movement -> List String -> AllocationDetail.Config String

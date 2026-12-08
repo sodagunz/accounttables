@@ -1254,10 +1254,21 @@ th:first-child {
     vertical-align: middle;
 }
 
-.invoice-credit-filter {
+.invoice-document-filter {
     width: fit-content;
     max-width: 100%;
     margin-block-end: 12px;
+}
+
+@media (max-width: 520px) {
+    .segmented-control.invoice-document-filter {
+        width: 100%;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .invoice-document-filter .segmented-control__option {
+        white-space: normal;
+    }
 }
 
 button.segmented-control__option {

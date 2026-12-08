@@ -1,11 +1,11 @@
-module View.AllocationDetail exposing (Config, balanceLabel, hasInvoiceCredit, inspectButton, isExpanded, statusLabel, withRow)
+module View.AllocationDetail exposing (Config, balanceLabel, inspectButton, isExpanded, statusLabel, withRow)
 
 import Accounting exposing (Movement, MovementType(..), descriptionDisplay, isInvoiceMovement, isInvoiceRelatedCashflow)
 import Html exposing (Html, button, div, h3, li, p, span, td, text, tr, ul)
 import Html.Attributes exposing (attribute, class, classList, colspan, id, tabindex, title, type_)
 import Html.Events exposing (onClick)
 import InvoiceAllocation exposing (Allocation, DocumentStatus(..))
-import InvoiceReport exposing (DocumentRow)
+import InvoiceReport exposing (DocumentRow, hasInvoiceCredit)
 import Provider
 import Util.Date exposing (DateDisplay, formatDate)
 import Util.Format exposing (formatMoney)
@@ -19,11 +19,6 @@ type alias Config msg =
     , onBack : msg
     , onToggle : String -> msg
     }
-
-
-hasInvoiceCredit : DocumentRow -> Bool
-hasInvoiceCredit row =
-    row.movement.movementType == SupplierInvoiceMovement && row.settlement.status == OverSettled
 
 
 statusLabel : DocumentRow -> String

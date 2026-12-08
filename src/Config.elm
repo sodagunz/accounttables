@@ -9,6 +9,7 @@ module Config exposing
 
 import Accounting exposing (FilterWindow, SortField)
 import Events
+import InvoiceReport
 import Json.Encode as Encode
 import Ledger
 import Model exposing (ViewMode)
@@ -50,7 +51,7 @@ type alias Messages msg =
     , exportInvoicesCsv : msg
     , exportInvoicesXlsx : msg
     , selectViewMode : ViewMode -> msg
-    , toggleInvoiceCreditFilter : msg
+    , selectInvoiceFilter : InvoiceReport.DocumentFilter -> msg
     , inspectMovement : String -> msg
     , backFromMovementDetail : msg
     , toggleMovementDetail : String -> msg
@@ -113,7 +114,7 @@ view messages =
     , onExportInvoicesCsv = messages.exportInvoicesCsv
     , onExportInvoicesXlsx = messages.exportInvoicesXlsx
     , onSelectViewMode = messages.selectViewMode
-    , onToggleInvoiceCreditFilter = messages.toggleInvoiceCreditFilter
+    , onSelectInvoiceFilter = messages.selectInvoiceFilter
     , onInspectMovement = messages.inspectMovement
     , onBackFromMovementDetail = messages.backFromMovementDetail
     , onToggleMovementDetail = messages.toggleMovementDetail

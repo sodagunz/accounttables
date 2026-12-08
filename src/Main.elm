@@ -9,6 +9,7 @@ import Config
 import Export
 import Flags
 import Html exposing (Html)
+import InvoiceReport
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Ledger exposing (LoadState(..))
@@ -25,7 +26,6 @@ import Update.Ledgers as Ledgers
 import Update.Movements as Movements
 import Update.Sorting as Sorting
 import Util.Date exposing (DateDisplay(..), dateToIso, formatDate)
-import View.AllocationDetail as AllocationDetail
 import View.App as AppView
 
 
@@ -81,7 +81,7 @@ type Msg
     | SkipLocalMigration
     | ToggleColorScheme
     | SelectViewMode Model.ViewMode
-    | ToggleInvoiceCreditFilter
+    | SelectInvoiceFilter InvoiceReport.DocumentFilter
     | InspectMovement String
     | BackFromMovementDetail
     | ToggleMovementDetail String
@@ -353,7 +353,7 @@ update msg model =
             ( Tuple.first deleteResult, payloadCmd deleteAccount (Tuple.second deleteResult) )
 
         SelectLedger ledgerId ->
-            ( Ledgers.select ledgerId { model | movementDetailPath = [], showOnlyInvoiceCredit = False }
+            ( Ledgers.select ledgerId { model | movementDetailPath = [], invoiceFilter = InvoiceReport.PendingDocuments }
             , loadLedgerData (Ledger.encodeLedgerRequest ledgerId)
             )
 
@@ -487,10 +487,10 @@ update msg model =
         SelectViewMode viewMode ->
             ( { model | viewMode = viewMode, movementDetailPath = [] }, Cmd.none )
 
-        ToggleInvoiceCreditFilter ->
+        SelectInvoiceFilter filter ->
             ( Model.updatePagination Model.InvoiceView
                 (\state -> { state | page = 1 })
-                { model | showOnlyInvoiceCredit = not model.showOnlyInvoiceCredit, movementDetailPath = [] }
+                { model | invoiceFilter = filter, movementDetailPath = [] }
             , Cmd.none
             )
 
@@ -526,7 +526,7 @@ resetPaginationOnLedgerChange previousId ( model, cmd ) =
         ( model, cmd )
 
     else
-        ( { model | cashflowPagination = Pagination.initial, invoicePagination = Pagination.initial }, cmd )
+        ( { model | cashflowPagination = Pagination.initial, invoicePagination = Pagination.initial, invoiceFilter = InvoiceReport.PendingDocuments }, cmd )
 
 
 focusMovementDetail : String -> Cmd Msg
@@ -671,7 +671,7 @@ messages =
     , exportInvoicesCsv = ExportInvoicesCsv
     , exportInvoicesXlsx = ExportInvoicesXlsx
     , selectViewMode = SelectViewMode
-    , toggleInvoiceCreditFilter = ToggleInvoiceCreditFilter
+    , selectInvoiceFilter = SelectInvoiceFilter
     , inspectMovement = InspectMovement
     , backFromMovementDetail = BackFromMovementDetail
     , toggleMovementDetail = ToggleMovementDetail
@@ -743,13 +743,9 @@ exportInvoices format model =
 
         matchingInvoices : List Accounting.Movement
         matchingInvoices =
-            if model.showOnlyInvoiceCredit then
-                LedgerTotals.invoiceRowsFor invoices totals
-                    |> List.filter AllocationDetail.hasInvoiceCredit
-                    |> List.map .movement
-
-            else
-                invoices
+            LedgerTotals.invoiceRowsFor invoices totals
+                |> InvoiceReport.selectRows model.invoiceFilter
+                |> List.map .movement
     in
     exportTable (Export.invoiceTablePayload format model.dateDisplay model.today matchingInvoices totals)
 

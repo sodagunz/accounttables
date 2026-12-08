@@ -1,11 +1,11 @@
 module View.InvoiceTable exposing (Config, view)
 
-import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), SortDirection, SortField, currencyToString)
+import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), currencyToString)
 import Html exposing (Html, button, div, input, label, p, section, span, table, tbody, td, text, tfoot, th, thead, tr)
 import Html.Attributes exposing (attribute, checked, class, classList, for, id, name, type_)
 import Html.Events exposing (onClick)
 import InvoiceAllocation exposing (DocumentStatus(..))
-import InvoiceReport
+import InvoiceReport exposing (DocumentFilter(..))
 import LedgerTotals
 import Pagination
 import Provider
@@ -24,20 +24,17 @@ type alias Config msg =
     , hiddenAccountIds : List String
     , dateDisplay : DateDisplay
     , displayCurrency : Currency
-    , sortField : SortField
-    , sortDirection : SortDirection
     , onSelectFilter : FilterWindow -> msg
     , onToggleAccount : String -> msg
     , onSelectDateDisplay : DateDisplay -> msg
     , onSelectDisplayCurrency : Currency -> msg
-    , onSelectSort : SortField -> msg
     , onExportCsv : msg
     , onExportXlsx : msg
     , onDelete : String -> msg
     , onEdit : String -> msg
     , allocationDetail : AllocationDetail.Config msg
-    , showOnlyCredit : Bool
-    , onToggleOnlyCredit : msg
+    , documentFilter : DocumentFilter
+    , onSelectDocumentFilter : DocumentFilter -> msg
     , onSelectMovementsView : msg
     }
 
@@ -72,55 +69,32 @@ view config =
 invoiceTableBody : Config msg -> Html msg
 invoiceTableBody config =
     let
-        sortedRows : List InvoiceReport.DocumentRow
-        sortedRows =
+        rows : List InvoiceReport.DocumentRow
+        rows =
             LedgerTotals.invoiceRowsFor config.invoices config.totals
-                |> List.sortBy (\document -> document.movement.date)
-
-        creditRows : List InvoiceReport.DocumentRow
-        creditRows =
-            List.filter AllocationDetail.hasInvoiceCredit sortedRows
 
         filteredRows : List InvoiceReport.DocumentRow
         filteredRows =
-            if config.showOnlyCredit then
-                creditRows
-
-            else
-                sortedRows
+            InvoiceReport.selectRows config.documentFilter rows
 
         ( displayedRows, navigation ) =
             MonthPagination.slice config.filterWindow config.pagination (.movement >> .date) filteredRows
 
         creditCount : Int
         creditCount =
-            creditRows
+            rows
+                |> List.filter InvoiceReport.hasInvoiceCredit
                 |> Pagination.rowsInMonth config.filterWindow config.pagination.months config.pagination.state (.movement >> .date)
                 |> List.length
     in
     div []
-        [ div [ class "segmented-control invoice-credit-filter", attribute "role" "group", attribute "aria-label" "Filtrar por saldo" ]
-            [ creditFilterOption config (not config.showOnlyCredit) "Todas"
-            , creditFilterOption config config.showOnlyCredit ("Con saldo a favor (" ++ String.fromInt creditCount ++ ")")
+        [ div [ class "segmented-control invoice-document-filter", attribute "role" "group", attribute "aria-label" "Filtrar por estado" ]
+            [ documentFilterOption config PendingDocuments "Pendientes"
+            , documentFilterOption config AllDocuments "Todas"
+            , documentFilterOption config CreditInvoices ("Saldo a favor (" ++ String.fromInt creditCount ++ ")")
             ]
         , MonthPagination.monthControl config.pagination navigation
-        , if List.isEmpty displayedRows || config.showOnlyCredit then
-            p [ class "invoice-credit-filter__note", attribute "role" "status" ]
-                [ text
-                    (if List.isEmpty displayedRows then
-                        if config.showOnlyCredit then
-                            "No hay facturas con saldo a favor en esta selección."
-
-                        else
-                            "Todavía no hay facturas para este período."
-
-                     else
-                        "El saldo a favor se aplica a nuevas facturas del mismo proveedor y en la misma divisa."
-                    )
-                ]
-
-          else
-            text ""
+        , documentFilterNote config.documentFilter (List.isEmpty displayedRows)
         , div [ class "table-wrap" ]
             [ table [ class "expense-table invoice-table" ]
                 [ thead []
@@ -147,8 +121,44 @@ invoiceTableBody config =
         ]
 
 
-creditFilterOption : Config msg -> Bool -> String -> Html msg
-creditFilterOption config selected labelText =
+documentFilterNote : DocumentFilter -> Bool -> Html msg
+documentFilterNote filter isEmpty =
+    let
+        note : String
+        note =
+            case ( filter, isEmpty ) of
+                ( PendingDocuments, True ) ->
+                    "No hay pendientes ni saldos a favor en esta selección. Elige Todas para ver los demás documentos."
+
+                ( AllDocuments, True ) ->
+                    "No hay facturas ni notas de crédito en esta selección."
+
+                ( CreditInvoices, True ) ->
+                    "No hay facturas con saldo a favor en esta selección."
+
+                ( PendingDocuments, False ) ->
+                    "Incluye facturas por pagar o con saldo a favor y notas de crédito por aplicar o cobrar."
+
+                ( CreditInvoices, False ) ->
+                    "El saldo a favor se aplica a nuevas facturas del mismo proveedor y en la misma divisa."
+
+                ( AllDocuments, False ) ->
+                    ""
+    in
+    if note == "" then
+        text ""
+
+    else
+        p [ class "invoice-credit-filter__note", attribute "role" "status" ] [ text note ]
+
+
+documentFilterOption : Config msg -> DocumentFilter -> String -> Html msg
+documentFilterOption config filter labelText =
+    let
+        selected : Bool
+        selected =
+            config.documentFilter == filter
+    in
     button
         ([ type_ "button"
          , classList
@@ -167,7 +177,7 @@ creditFilterOption config selected labelText =
                     []
 
                 else
-                    [ onClick config.onToggleOnlyCredit ]
+                    [ onClick (config.onSelectDocumentFilter filter) ]
                )
         )
         [ text labelText ]
@@ -214,8 +224,8 @@ row config documentRow =
             [ span
                 [ classList
                     [ ( "invoice-status", True )
-                    , ( statusClass documentRow.settlement.status, not (AllocationDetail.hasInvoiceCredit documentRow) )
-                    , ( "invoice-balance--credit", AllocationDetail.hasInvoiceCredit documentRow )
+                    , ( statusClass documentRow.settlement.status, not (InvoiceReport.hasInvoiceCredit documentRow) )
+                    , ( "invoice-balance--credit", InvoiceReport.hasInvoiceCredit documentRow )
                     ]
                 ]
                 [ text (AllocationDetail.statusLabel documentRow) ]
@@ -225,7 +235,7 @@ row config documentRow =
             [ attribute "data-label" "Saldo"
             , classList
                 [ ( "numeric", True )
-                , ( "invoice-balance--credit", AllocationDetail.hasInvoiceCredit documentRow )
+                , ( "invoice-balance--credit", InvoiceReport.hasInvoiceCredit documentRow )
                 ]
             ]
             [ text (AllocationDetail.balanceLabel documentRow) ]

@@ -21,6 +21,7 @@ import Allocation
 import Events exposing (Event)
 import Json.Decode as Decode
 import Json.Encode as Encode
+import Provider
 
 
 type LoadState
@@ -231,7 +232,7 @@ movementDecoder : Decode.Decoder Movement
 movementDecoder =
     Decode.map8
         (\id movementType description accountId accountName inputAmount inputCurrency exchangeRate ->
-            \ars usd date deletedAt relatedToInvoice documentNumber allocationIntent ->
+            \ars usd date deletedAt relatedToInvoice documentNumber allocationIntent provider ->
                 { id = id
                 , movementType = movementType
                 , description = description
@@ -246,6 +247,7 @@ movementDecoder =
                 , deletedAt = deletedAt
                 , relatedToInvoice = relatedToInvoice
                 , documentNumber = documentNumber
+                , provider = provider
                 , allocationIntent = allocationIntent
                 }
         )
@@ -259,7 +261,7 @@ movementDecoder =
         (Decode.field "exchangeRate" Decode.float)
         |> Decode.andThen
             (\buildMovement ->
-                Decode.map7 buildMovement
+                Decode.map8 buildMovement
                     (Decode.field "ars" Decode.float)
                     (Decode.field "usd" Decode.float)
                     (Decode.field "date" Decode.string)
@@ -273,4 +275,5 @@ movementDecoder =
                     (Decode.maybe (Decode.field "allocationIntent" (Decode.nullable Allocation.allocationIntentDecoder))
                         |> Decode.map (Maybe.andThen identity)
                     )
+                    Provider.decodeField
             )

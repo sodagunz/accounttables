@@ -10,10 +10,10 @@ module Update.Movements exposing
 
 import Accounting
 import Events
-import InvoiceAllocation
 import Json.Decode as Decode
 import Model exposing (Model)
 import Projector
+import Provider
 
 
 type alias Config msg =
@@ -47,9 +47,9 @@ createOrUpdateMovement config movementId model =
     in
     case Accounting.buildMovement readyModel.exchangeRate movementId (Model.activeAccounts readyModel) readyModel.form of
         Ok movement ->
-            case validateMovementForSave readyModel movement of
-                Ok () ->
-                    persistMovement config readyModel (prepareMovementForSave readyModel movement)
+            case resolveMovementProvider readyModel movement of
+                Ok identified ->
+                    persistMovement config readyModel (withRelatedDescription identified)
 
                 Err error ->
                     ( { readyModel | error = error }, Cmd.none )
@@ -58,138 +58,49 @@ createOrUpdateMovement config movementId model =
             ( { readyModel | error = error }, Cmd.none )
 
 
-validateMovementForSave : Model -> Accounting.Movement -> Result String ()
-validateMovementForSave model movement =
-    if model.form.editingId == Nothing && movement.movementType == Accounting.SupplierCreditNoteMovement then
-        validateCreditNoteTargets model movement
+resolveMovementProvider : Model -> Accounting.Movement -> Result String Accounting.Movement
+resolveMovementProvider model movement =
+    if not (Accounting.isInvoiceMovement movement || Accounting.isInvoiceRelatedCashflow movement) then
+        Ok movement
+
+    else if model.form.provider == Provider.Unselected && Model.inheritedProviderForEdit model /= Nothing then
+        Ok movement
 
     else
-        Ok ()
+        let
+            selection : Provider.Selection
+            selection =
+                case ( model.form.provider, Model.suggestedProviderForEdit model ) of
+                    ( Provider.Unselected, Just provider ) ->
+                        Provider.Existing provider
+
+                    ( current, _ ) ->
+                        current
+        in
+        case Provider.resolve movement.id (Model.availableProviders model) selection of
+            Just provider ->
+                Ok { movement | provider = Just provider, allocationIntent = Nothing }
+
+            Nothing ->
+                Err "Selecciona o ingresa un proveedor."
 
 
-validateCreditNoteTargets : Model -> Accounting.Movement -> Result String ()
-validateCreditNoteTargets model creditNote =
-    let
-        eligibleTargetIds : List String
-        eligibleTargetIds =
-            Model.activeMovements model.expenses
-                |> List.filter (eligibleCreditNoteTarget creditNote)
-                |> List.map .id
-    in
-    if List.isEmpty eligibleTargetIds then
-        Err "No hay facturas de esta cuenta y divisa para compensar con la nota de crédito. Crea o importa la factura primero."
+withRelatedDescription : Accounting.Movement -> Accounting.Movement
+withRelatedDescription movement =
+    if Accounting.isInvoiceRelatedCashflow movement then
+        let
+            label : String
+            label =
+                if movement.movementType == Accounting.ExpenseMovement then
+                    "Pago a proveedor"
 
-    else if targetIdsFor creditNote |> List.any (\targetId -> List.member targetId eligibleTargetIds) then
-        Ok ()
-
-    else
-        Err "Selecciona al menos una factura de esta cuenta y divisa para compensar la nota de crédito."
-
-
-eligibleCreditNoteTarget : Accounting.Movement -> Accounting.Movement -> Bool
-eligibleCreditNoteTarget creditNote target =
-    target.deletedAt
-        == Nothing
-        && target.accountId
-        == creditNote.accountId
-        && target.movementType
-        == Accounting.SupplierInvoiceMovement
-        && target.inputCurrency
-        == creditNote.inputCurrency
-
-
-prepareMovementForSave : Model -> Accounting.Movement -> Accounting.Movement
-prepareMovementForSave model movement =
-    movement
-        |> resolveAutoAllocation model
-        |> withGeneratedRelatedDescription model
-
-
-resolveAutoAllocation : Model -> Accounting.Movement -> Accounting.Movement
-resolveAutoAllocation model movement =
-    if model.form.editingId == Nothing && movement.relatedToInvoice && movement.allocationIntent == Nothing then
-        { movement | allocationIntent = InvoiceAllocation.resolveAutoTargets (Model.activeMovements model.expenses) movement }
+                else
+                    "Reembolso de proveedor"
+        in
+        { movement | description = Just (label ++ " · " ++ Provider.display movement.provider) }
 
     else
         movement
-
-
-withGeneratedRelatedDescription : Model -> Accounting.Movement -> Accounting.Movement
-withGeneratedRelatedDescription model movement =
-    if movement.relatedToInvoice then
-        case movement.movementType of
-            Accounting.ExpenseMovement ->
-                { movement | description = Just (generatedExpenseDescription (targetDocuments model movement)) }
-
-            Accounting.IncomeMovement ->
-                { movement | description = Just (generatedIncomeDescription (targetDocuments model movement)) }
-
-            _ ->
-                movement
-
-    else
-        movement
-
-
-targetDocuments : Model -> Accounting.Movement -> List Accounting.Movement
-targetDocuments model movement =
-    targetIdsFor movement
-        |> List.filterMap (findMovementById (Model.activeMovements model.expenses))
-
-
-targetIdsFor : Accounting.Movement -> List String
-targetIdsFor movement =
-    movement.allocationIntent
-        |> Maybe.map .targetIds
-        |> Maybe.withDefault []
-
-
-findMovementById : List Accounting.Movement -> String -> Maybe Accounting.Movement
-findMovementById movements movementId =
-    movements
-        |> List.filter (\movement -> movement.id == movementId)
-        |> List.head
-
-
-generatedExpenseDescription : List Accounting.Movement -> String
-generatedExpenseDescription documents =
-    generatedDescription
-        { singular = "Pago factura"
-        , plural = "Pago facturas"
-        , fallback = "Pago facturas"
-        }
-        documents
-
-
-generatedIncomeDescription : List Accounting.Movement -> String
-generatedIncomeDescription documents =
-    generatedDescription
-        { singular = "Cobro nota de crédito"
-        , plural = "Cobro notas de crédito"
-        , fallback = "Cobro notas"
-        }
-        documents
-
-
-generatedDescription : { singular : String, plural : String, fallback : String } -> List Accounting.Movement -> String
-generatedDescription labels documents =
-    let
-        numbers : List String
-        numbers =
-            documents
-                |> List.filterMap .documentNumber
-                |> List.map String.trim
-                |> List.filter ((/=) "")
-    in
-    case ( documents, numbers ) of
-        ( [ _ ], [ number ] ) ->
-            labels.singular ++ " " ++ number
-
-        ( _ :: _ :: _, _ :: _ ) ->
-            labels.plural ++ " " ++ String.join ", " numbers
-
-        _ ->
-            labels.fallback
 
 
 persistMovement : Config msg -> Model -> Accounting.Movement -> ( Model, Cmd msg )
@@ -216,6 +127,7 @@ persistMovement config readyModel movement =
                                 , date = movement.date
                                 , relatedToInvoice = movement.relatedToInvoice
                                 , documentNumber = movement.documentNumber
+                                , provider = movement.provider
                                 , allocationIntent = movement.allocationIntent
                                 }
 
@@ -256,6 +168,7 @@ persistMovement config readyModel movement =
                                 , date = movement.date
                                 , relatedToInvoice = movement.relatedToInvoice
                                 , documentNumber = movement.documentNumber
+                                , provider = movement.provider
                                 , allocationIntent = movement.allocationIntent
                                 }
                     in
@@ -285,6 +198,7 @@ persistMovement config readyModel movement =
             , editingId = Nothing
             , relatedToInvoice = False
             , documentNumber = ""
+            , provider = Provider.Unselected
             , allocationIntent = Nothing
             }
         , error = ""

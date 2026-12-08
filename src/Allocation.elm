@@ -16,6 +16,7 @@ import Json.Encode as Encode
 
 type AllocationStrategy
     = OldestDueFirstThenOverpayOldest
+    | ProviderOldestDueFirst
 
 
 type TargetSelectionSource
@@ -23,6 +24,7 @@ type TargetSelectionSource
     | AutoSelectedTargets AutoSelectionReason
     | MigrationSelectedTargets MigrationSelectionReason
     | LegacyDynamicTargets
+    | ProviderDynamicTargets
 
 
 type AutoSelectionReason
@@ -91,6 +93,12 @@ targetSelectionSourceFields source =
             , ( "migrationSelectionReason", Encode.string (migrationSelectionReasonToString reason) )
             ]
 
+        ProviderDynamicTargets ->
+            [ ( "targetSelectionSource", Encode.string "provider_dynamic" )
+            , ( "autoSelectionReason", Encode.null )
+            , ( "migrationSelectionReason", Encode.null )
+            ]
+
         LegacyDynamicTargets ->
             [ ( "targetSelectionSource", Encode.string "legacy_dynamic" )
             , ( "autoSelectionReason", Encode.null )
@@ -112,6 +120,9 @@ targetSelectionSourceDecoder =
         |> Decode.andThen
             (\source ->
                 case source of
+                    "provider_dynamic" ->
+                        Decode.succeed ProviderDynamicTargets
+
                     "user_selected" ->
                         Decode.succeed UserSelectedTargets
 
@@ -135,6 +146,9 @@ allocationStrategyDecoder =
         |> Decode.andThen
             (\strategy ->
                 case strategy of
+                    "provider_oldest_due_first" ->
+                        Decode.succeed ProviderOldestDueFirst
+
                     "oldest_due_first_then_overpay_oldest" ->
                         Decode.succeed OldestDueFirstThenOverpayOldest
 
@@ -191,6 +205,9 @@ allocationStrategyToString strategy =
     case strategy of
         OldestDueFirstThenOverpayOldest ->
             "oldest_due_first_then_overpay_oldest"
+
+        ProviderOldestDueFirst ->
+            "provider_oldest_due_first"
 
 
 autoSelectionReasonToString : AutoSelectionReason -> String

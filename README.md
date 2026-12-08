@@ -45,6 +45,17 @@ run-local
 
 If you are not familiar with Nix, you can still use the project without it; you just need to install the dependencies manually. Refer to `flake.nix` for a (hopefully exhaustive) list of dependencies.
 
+## Reproduce an issue with a local ledger copy
+
+1. Save one ledger as JSON under the git-ignored `backups/` directory. Treat it as customer data.
+   - **Browser:** In DevTools → Storage → Local Storage on the source site, copy the **value** of `contabilizar:localLedger` (local-only book) or `contabilizar:ledger:<uid>:<ledger-id>` (signed-in cache) into a file. The signed-in cache may be stale or contain edits not yet in Firestore.
+   - **Firestore:** Use an authorized service account with read-only Firestore access. From `nix develop`, point `GOOGLE_APPLICATION_CREDENTIALS` at its JSON key and run `node scripts/export-firestore.cjs <project-id> ledger <ledger-id>`. It prints the path to the export. Use the `ledger` option, not `all`.
+2. From the project root, run `nix run .#build`, then `python3 scripts/run-ledger-sandbox.py backups/<snapshot>.json`. Open the loopback URL it prints. The sandbox disables Firebase and saves edits only in that browser origin. Reloading keeps edits; restarting the runner opens a new sandbox from the original file.
+
+The Firestore export includes the ledger and its stored subcollections, including accounts and the full stored event history. The current movement projection is not a separate Firestore document: the sandbox rebuilds it with Elm from the copied events. It does not reproduce sign-in, sharing, or sync behavior. Use a disposable browser profile if you want browser-held copies removed when you close it.
+
+To preview a provider backfill, run `python3 scripts/assign-snapshot-provider.py SOURCE.json OUTPUT.json --account ACCOUNT --provider PROVIDER` on a browser cache snapshot, then open the output in the sandbox. This assigns the provider only to that account's active invoices and credit notes that don't already have one. It won't overwrite a file or connect to Firestore.
+
 ## Auth/DB
 
 The app uses Firebase Auth and Firestore. Configuration is done via `firebase-config.js`.

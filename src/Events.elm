@@ -6,6 +6,7 @@ module Events exposing
     , eventDecoder
     , eventEncoder
     , eventSequence
+    , providerFor
     )
 
 import Accounting exposing (Currency, MovementType, currencyFromString, currencyToString, movementTypeFromString, movementTypeToString)
@@ -13,6 +14,7 @@ import Allocation exposing (AllocationIntent)
 import Json.Decode as Decode exposing (Decoder, field, float, int, maybe, string)
 import Json.Decode.Pipeline exposing (custom, required)
 import Json.Encode as Encode
+import Provider exposing (Provider)
 
 
 version : Int
@@ -40,6 +42,7 @@ type alias MovementCreatedData =
     , date : String
     , relatedToInvoice : Bool
     , documentNumber : Maybe String
+    , provider : Maybe Provider
     , allocationIntent : Maybe AllocationIntent
     }
 
@@ -62,8 +65,22 @@ type alias MovementUpdatedData =
     , date : String
     , relatedToInvoice : Bool
     , documentNumber : Maybe String
+    , provider : Maybe Provider
     , allocationIntent : Maybe AllocationIntent
     }
+
+
+providerFor : Event -> Maybe Provider
+providerFor event =
+    case event of
+        MovementCreatedEvent _ data ->
+            data.provider
+
+        MovementUpdatedEvent _ data ->
+            data.provider
+
+        MovementDeletedEvent _ _ ->
+            Nothing
 
 
 eventSequence : Event -> Int
@@ -122,6 +139,7 @@ dataEncoder event =
                         , ( "date", Encode.string data.date )
                         , ( "relatedToInvoice", Encode.bool data.relatedToInvoice )
                         , ( "documentNumber", encodeMaybeString data.documentNumber )
+                        , ( "provider", Provider.encodeMaybe data.provider )
                         , ( "allocationIntent", Allocation.encodeMaybeAllocationIntent data.allocationIntent )
                         ]
                   )
@@ -146,6 +164,7 @@ dataEncoder event =
                 , ( "date", Encode.string data.date )
                 , ( "relatedToInvoice", Encode.bool data.relatedToInvoice )
                 , ( "documentNumber", encodeMaybeString data.documentNumber )
+                , ( "provider", Provider.encodeMaybe data.provider )
                 , ( "allocationIntent", Allocation.encodeMaybeAllocationIntent data.allocationIntent )
                 ]
 
@@ -236,6 +255,7 @@ movementDataDecoder =
         |> required "date" string
         |> custom relatedToInvoiceDecoder
         |> custom documentNumberDecoder
+        |> custom Provider.decodeField
         |> custom allocationIntentDecoder
 
 
@@ -263,5 +283,6 @@ movementUpdatedDecoder =
             |> required "date" string
             |> custom relatedToInvoiceDecoder
             |> custom documentNumberDecoder
+            |> custom Provider.decodeField
             |> custom allocationIntentDecoder
         )

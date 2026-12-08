@@ -1,12 +1,17 @@
 module UpdateTest exposing (suite)
 
 import Accounting
+import Allocation
 import Auth exposing (AuthState(..))
+import Events
 import Expect
+import InvoiceAllocation
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Ledger exposing (LoadState(..))
 import Model exposing (StorageMode(..))
+import Projector
+import Provider
 import Test exposing (Test, describe, test)
 import Update.Accounts as Accounts
 import Update.Ledgers as Ledgers
@@ -141,7 +146,7 @@ suite =
                             }
                 in
                 Expect.equal "active" updatedModel.form.accountId
-        , test "saving related payment auto-selects invoice and generates description" <|
+        , test "saving a related payment links the provider rather than the invoice" <|
             \_ ->
                 let
                     result : ( Model.Model, Cmd Never )
@@ -171,14 +176,14 @@ suite =
                 case List.filter (\movement -> movement.id == "pay-1") updatedModel.expenses of
                     [ payment ] ->
                         Expect.all
-                            [ \movement -> Expect.equal (Just "Pago factura F-001") movement.description
-                            , \movement -> Expect.equal (Just [ "inv-1" ]) (Maybe.map .targetIds movement.allocationIntent)
+                            [ \movement -> Expect.equal (Just "Pago a proveedor · Fábrica") movement.description
+                            , \movement -> Expect.equal Nothing movement.allocationIntent
                             ]
                             payment
 
                     _ ->
                         Expect.fail "Expected generated payment movement"
-        , test "saving credit note without eligible invoice is blocked" <|
+        , test "saving a credit note before its invoice keeps it available for later" <|
             \_ ->
                 let
                     result : ( Model.Model, Cmd Never )
@@ -189,7 +194,7 @@ suite =
                                 | accounts = [ sampleAccount ]
                                 , expenses = []
                                 , exchangeRate = 1000
-                                , form = creditNoteForm
+                                , form = { creditNoteForm | provider = Provider.New "Fábrica" }
                             }
 
                     updatedModel : Model.Model
@@ -197,14 +202,11 @@ suite =
                         Tuple.first result
                 in
                 Expect.all
-                    [ \model ->
-                        Expect.equal
-                            "No hay facturas de esta cuenta y divisa para compensar con la nota de crédito. Crea o importa la factura primero."
-                            model.error
-                    , \model -> Expect.equal [] (List.filter (\movement -> movement.id == "cn-1") model.expenses)
+                    [ \model -> Expect.equal "" model.error
+                    , \model -> Expect.equal (Just (Just { id = "cn-1", name = "Fábrica" })) (List.head model.expenses |> Maybe.map .provider)
                     ]
                     updatedModel
-        , test "saving credit note requires selected eligible invoice" <|
+        , test "saving a credit note defaults to the sole provider without manual targets" <|
             \_ ->
                 let
                     result : ( Model.Model, Cmd Never )
@@ -216,32 +218,6 @@ suite =
                                 , expenses = [ sampleInvoice ]
                                 , exchangeRate = 1000
                                 , form = creditNoteForm
-                            }
-
-                    updatedModel : Model.Model
-                    updatedModel =
-                        Tuple.first result
-                in
-                Expect.all
-                    [ \model ->
-                        Expect.equal
-                            "Selecciona al menos una factura de esta cuenta y divisa para compensar la nota de crédito."
-                            model.error
-                    , \model -> Expect.equal [ sampleInvoice ] model.expenses
-                    ]
-                    updatedModel
-        , test "saving credit note with selected eligible invoice stores allocation intent" <|
-            \_ ->
-                let
-                    result : ( Model.Model, Cmd Never )
-                    result =
-                        Movements.handleGeneratedId movementsConfig
-                            (Encode.string "cn-1")
-                            { initialModel
-                                | accounts = [ sampleAccount ]
-                                , expenses = [ sampleInvoice ]
-                                , exchangeRate = 1000
-                                , form = Accounting.toggleAllocationTarget "inv-1" True creditNoteForm
                             }
 
                     updatedModel : Model.Model
@@ -251,13 +227,194 @@ suite =
                 case List.filter (\movement -> movement.id == "cn-1") updatedModel.expenses of
                     [ creditNote ] ->
                         Expect.all
-                            [ \movement -> Expect.equal (Just [ "inv-1" ]) (Maybe.map .targetIds movement.allocationIntent)
+                            [ \movement -> Expect.equal Nothing movement.allocationIntent
+                            , \movement -> Expect.equal sampleInvoice.provider movement.provider
                             , \_ -> Expect.equal "" updatedModel.error
                             ]
                             creditNote
 
                     _ ->
                         Expect.fail "Expected generated credit note movement"
+        , test "saving an unassigned invoice with multiple providers requires a selection" <|
+            \_ ->
+                let
+                    invoices : List Accounting.Movement
+                    invoices =
+                        [ sampleInvoice, { sampleInvoice | id = "inv-2", provider = Just { id = "shop", name = "Comercio" } } ]
+
+                    model : Model.Model
+                    model =
+                        Movements.handleGeneratedId movementsConfig
+                            (Encode.string "new-invoice")
+                            { initialModel
+                                | accounts = [ sampleAccount ]
+                                , expenses = invoices
+                                , exchangeRate = 1000
+                                , form = { creditNoteForm | movementType = Accounting.SupplierInvoiceMovement }
+                            }
+                            |> Tuple.first
+                in
+                Expect.all
+                    [ \actual -> Expect.equal "Selecciona o ingresa un proveedor." actual.error
+                    , \actual -> Expect.equal invoices actual.expenses
+                    ]
+                    model
+        , test "saves a named provider and invoice number through event round-trip without a description" <|
+            \_ ->
+                let
+                    model : Model.Model
+                    model =
+                        Movements.handleGeneratedId movementsConfig
+                            (Encode.string "new-invoice")
+                            { initialModel
+                                | accounts = [ sampleAccount ]
+                                , exchangeRate = 1000
+                                , form =
+                                    { creditNoteForm
+                                        | movementType = Accounting.SupplierInvoiceMovement
+                                        , documentNumber = "  F-002  "
+                                        , description = "Old description"
+                                        , provider = Provider.New "  Fábrica  "
+                                    }
+                            }
+                            |> Tuple.first
+                in
+                case model.events |> List.map Events.eventEncoder |> List.filterMap (Decode.decodeValue Events.eventDecoder >> Result.toMaybe) |> Projector.projectEvents of
+                    [ invoice ] ->
+                        Expect.all
+                            [ \actual -> Expect.equal (Just { id = "new-invoice", name = "Fábrica" }) actual.provider
+                            , \actual -> Expect.equal (Just "F-002") actual.documentNumber
+                            , \actual -> Expect.equal Nothing actual.description
+                            ]
+                            invoice
+
+                    _ ->
+                        Expect.fail "Expected one invoice after decoding and replaying events"
+        , test "legacy documents inherit the first recorded provider, not the alphabetically first or pending provider" <|
+            \_ ->
+                let
+                    invoices : List Accounting.Movement
+                    invoices =
+                        [ { sampleInvoice | id = "old-invoice", provider = Nothing }
+                        , { sampleInvoice | id = "old-credit", movementType = Accounting.SupplierCreditNoteMovement, provider = Nothing }
+                        , { sampleInvoice | id = "explicit", provider = Just { id = "a", name = "Alfa" } }
+                        ]
+
+                    model : Model.Model
+                    model =
+                        { initialModel
+                            | events = [ providerEvent 0 "pending" "Otro", providerEvent 8 "a" "Alfa", providerEvent 3 "z" "Zeta" ]
+                            , expenses = invoices
+                        }
+
+                    expected : List ( String, Maybe String )
+                    expected =
+                        [ ( "explicit", Just "a" ), ( "old-credit", Just "z" ), ( "old-invoice", Just "z" ) ]
+                in
+                Expect.all
+                    [ \_ ->
+                        Model.visibleInvoiceMovements model
+                            |> List.map (\movement -> ( movement.id, Maybe.map .id movement.provider ))
+                            |> List.sortBy Tuple.first
+                            |> Expect.equal expected
+                    , \_ -> Expect.equal invoices model.expenses
+                    ]
+                    ()
+        , test "saving unrelated edits to a legacy invoice does not store its inherited provider" <|
+            \_ ->
+                let
+                    oldInvoice : Accounting.Movement
+                    oldInvoice =
+                        { sampleInvoice | id = "old-invoice", provider = Nothing }
+
+                    editing : Model.Model
+                    editing =
+                        Movements.edit oldInvoice.id
+                            { initialModel
+                                | accounts = [ sampleAccount ]
+                                , events = [ providerEvent 3 "z" "Zeta", providerEvent 8 "a" "Alfa" ]
+                                , expenses = [ oldInvoice ]
+                                , exchangeRate = 1000
+                            }
+                            |> Tuple.first
+
+                    saved : Model.Model
+                    saved =
+                        Movements.handleGeneratedId movementsConfig (Encode.string "edit-event") editing |> Tuple.first
+                in
+                Expect.all
+                    [ \_ -> Expect.equal (Just { id = "z", name = "Zeta" }) (Model.inheritedProviderForEdit editing)
+                    , \_ -> Expect.equal "" saved.error
+                    , \_ -> Expect.equal (Just Nothing) (List.head saved.events |> Maybe.map Events.providerFor)
+                    ]
+                    ()
+        , test "old payments inherit a provider only when their linked invoices agree" <|
+            \_ ->
+                let
+                    factoryInvoice : Accounting.Movement
+                    factoryInvoice =
+                        { sampleInvoice | id = "factory-invoice" }
+
+                    otherInvoice : Accounting.Movement
+                    otherInvoice =
+                        { sampleInvoice | id = "other-invoice", provider = Just { id = "other", name = "Otro" } }
+
+                    payment : Accounting.Movement
+                    payment =
+                        { sampleMovement | relatedToInvoice = True }
+
+                    singleIntent : Maybe Allocation.AllocationIntent
+                    singleIntent =
+                        (Accounting.toggleAllocationTarget factoryInvoice.id True modelForm).allocationIntent
+
+                    multipleIntent : Maybe Allocation.AllocationIntent
+                    multipleIntent =
+                        (Accounting.toggleAllocationTarget otherInvoice.id True { modelForm | allocationIntent = singleIntent }).allocationIntent
+
+                    raw : List Accounting.Movement
+                    raw =
+                        [ factoryInvoice, otherInvoice, { payment | id = "known", allocationIntent = singleIntent }, { payment | id = "ambiguous", allocationIntent = multipleIntent } ]
+                in
+                Model.settlementMovements { initialModel | expenses = raw }
+                    |> List.drop 2
+                    |> List.map .provider
+                    |> Expect.equal [ factoryInvoice.provider, Nothing ]
+        , test "old payments use the sole provider even when their invoice link no longer exists" <|
+            \_ ->
+                let
+                    payment : Accounting.Movement
+                    payment =
+                        { sampleMovement
+                            | movementType = Accounting.ExpenseMovement
+                            , inputCurrency = Accounting.USD
+                            , inputAmount = 100
+                            , allocationIntent = (Accounting.toggleAllocationTarget "missing-invoice" True modelForm).allocationIntent
+                        }
+
+                    raw : List Accounting.Movement
+                    raw =
+                        [ sampleInvoice, payment ]
+
+                    model : Model.Model
+                    model =
+                        { initialModel | expenses = raw }
+
+                    settled : List Accounting.Movement
+                    settled =
+                        Model.settlementMovements model
+                in
+                Expect.all
+                    [ \_ ->
+                        InvoiceAllocation.allocate settled
+                            |> List.map (\allocation -> ( allocation.sourceMovementId, allocation.targetMovementId ))
+                            |> Expect.equal [ ( payment.id, sampleInvoice.id ) ]
+                    , \_ -> Expect.equal raw model.expenses
+                    , \_ ->
+                        Accounting.movementToForm payment
+                            |> .relatedToInvoice
+                            |> Expect.equal True
+                    ]
+                    ()
         , test "ensureLocalLedger activates the browser-local ledger" <|
             \_ ->
                 let
@@ -310,6 +467,7 @@ creditNoteForm =
         , date = "2026-06-20"
         , movementType = Accounting.SupplierCreditNoteMovement
         , documentNumber = "NC-001"
+        , provider = Provider.Unselected
     }
 
 
@@ -324,6 +482,27 @@ movementsConfig =
     , appendEvent = \_ _ -> Cmd.none
     , saveLastAccount = \_ _ -> Cmd.none
     }
+
+
+providerEvent : Int -> String -> String -> Events.Event
+providerEvent sequence providerId providerName =
+    Events.MovementCreatedEvent sequence
+        { id = "invoice-" ++ providerId
+        , movementType = Accounting.SupplierInvoiceMovement
+        , description = Nothing
+        , accountId = sampleAccount.id
+        , accountName = sampleAccount.name
+        , inputAmount = 100
+        , inputCurrency = Accounting.USD
+        , exchangeRate = 1000
+        , ars = -100000
+        , usd = -100
+        , date = "2026-06-16"
+        , relatedToInvoice = False
+        , documentNumber = Nothing
+        , provider = Just { id = providerId, name = providerName }
+        , allocationIntent = Nothing
+        }
 
 
 sampleInvoice : Accounting.Movement
@@ -342,6 +521,7 @@ sampleInvoice =
     , deletedAt = Nothing
     , relatedToInvoice = False
     , documentNumber = Just "F-001"
+    , provider = Just { id = "factory", name = "Fábrica" }
     , allocationIntent = Nothing
     }
 
@@ -362,5 +542,6 @@ sampleMovement =
     , deletedAt = Nothing
     , relatedToInvoice = False
     , documentNumber = Nothing
+    , provider = Nothing
     , allocationIntent = Nothing
     }

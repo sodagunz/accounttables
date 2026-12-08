@@ -1,15 +1,13 @@
-module View.MovementForm exposing (Config, preSaveWarning, showsExchangeRate, view)
+module View.MovementForm exposing (Config, providerWarning, showsExchangeRate, view)
 
-import Accounting exposing (Account, Currency(..), Form, Movement, MovementType(..), currencyToString, movementTypeToString)
+import Accounting exposing (Account, Currency, Form, Movement, MovementType(..), currencyToString, movementTypeToString)
 import Api.Dolar exposing (ExchangeRateStatus(..))
-import Html exposing (Html, button, div, input, label, option, p, section, select, span, strong, text)
+import Html exposing (Html, button, div, input, label, option, p, section, select, span, text)
 import Html.Attributes exposing (attribute, autofocus, checked, class, classList, name, step, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
-import InvoiceAllocation
-import InvoiceReport
+import Provider exposing (Provider, Selection(..))
 import Time
-import Util.Date as Date
-import Util.Format exposing (formatMoney, formatNumber)
+import Util.Format exposing (formatNumber)
 
 
 type alias Config msg =
@@ -29,7 +27,9 @@ type alias Config msg =
     , onMovementType : MovementType -> msg
     , onRelatedToInvoice : Bool -> msg
     , onDocumentNumber : String -> msg
-    , onToggleAllocationTarget : String -> Bool -> msg
+    , providers : List Provider
+    , inheritedProvider : Maybe Provider
+    , onProvider : Selection -> msg
     , onSubmit : msg
     , onCancel : msg
     }
@@ -45,8 +45,8 @@ isCashflowType movementType =
     movementType == ExpenseMovement || movementType == IncomeMovement
 
 
-relatedCashflowPickerReplacesDescription : Form -> Bool
-relatedCashflowPickerReplacesDescription form =
+isRelatedCashflow : Form -> Bool
+isRelatedCashflow form =
     isCashflowType form.movementType && form.relatedToInvoice
 
 
@@ -90,240 +90,55 @@ showsExchangeRate form =
     not (isInvoiceType form.movementType)
 
 
-preSaveWarning : Float -> List Account -> List Movement -> Form -> Maybe String
-preSaveWarning exchangeRate accounts movements form =
-    case Accounting.buildMovement exchangeRate "preview-warning" accounts form of
-        Ok movement ->
-            warningForMovement movements (resolvePreviewMovement movements movement)
+providerWarning : List Movement -> Form -> Maybe Provider -> Maybe String
+providerWarning movements form provider =
+    case provider of
+        Just selected ->
+            let
+                targetType : MovementType
+                targetType =
+                    if form.movementType == IncomeMovement then
+                        SupplierCreditNoteMovement
 
-        Err _ ->
-            Nothing
+                    else
+                        SupplierInvoiceMovement
+            in
+            if (isRelatedCashflow form || form.movementType == SupplierCreditNoteMovement) && not (List.any (matchesProviderDocument selected targetType form.currency) movements) then
+                Just
+                    (if targetType == SupplierCreditNoteMovement then
+                        "No hay notas de crédito de este proveedor en la misma divisa. El cobro quedará sin aplicar por ahora."
 
-
-resolvePreviewMovement : List Movement -> Movement -> Movement
-resolvePreviewMovement movements movement =
-    if movement.relatedToInvoice && movement.allocationIntent == Nothing then
-        { movement | allocationIntent = InvoiceAllocation.resolveAutoTargets movements movement }
-
-    else
-        movement
-
-
-warningForMovement : List Movement -> Movement -> Maybe String
-warningForMovement movements movement =
-    case movement.movementType of
-        ExpenseMovement ->
-            if movement.relatedToInvoice then
-                relatedCashflowWarning
-                    { targetType = SupplierInvoiceMovement
-                    , noCandidates = "Este pago está marcado para aplicarse a facturas, pero no hay facturas elegibles en esta cuenta. Puedes guardarlo, pero no quedará aplicado a ninguna factura."
-                    , overAllocated = "Estás pagando más de lo pendiente en las facturas seleccionadas. El sobrante quedará como sobrepago en la factura más antigua seleccionada."
-                    , underAllocated = "El pago no alcanza para cubrir todas las facturas seleccionadas. Se aplicará primero a las más antiguas y quedará saldo pendiente."
-                    }
-                    movements
-                    movement
+                     else
+                        "No hay facturas de este proveedor en la misma divisa. El importe quedará sin aplicar por ahora."
+                    )
 
             else
                 Nothing
 
-        IncomeMovement ->
-            if movement.relatedToInvoice then
-                relatedCashflowWarning
-                    { targetType = SupplierCreditNoteMovement
-                    , noCandidates = "Este cobro está marcado para aplicarse a notas de crédito, pero no hay notas de crédito elegibles en esta cuenta. Puedes guardarlo, pero no quedará aplicado a ninguna nota de crédito."
-                    , overAllocated = "Estás cobrando más de lo pendiente en las notas de crédito seleccionadas. El sobrante quedará como cobro en exceso en la nota de crédito más antigua seleccionada."
-                    , underAllocated = "El cobro no alcanza para cubrir todas las notas de crédito seleccionadas. Se aplicará primero a las más antiguas y quedará saldo pendiente."
-                    }
-                    movements
-                    movement
-
-            else
-                Nothing
-
-        SupplierCreditNoteMovement ->
-            creditNoteWarning movements movement
-
-        SupplierInvoiceMovement ->
+        Nothing ->
             Nothing
 
 
-relatedCashflowWarning :
-    { targetType : MovementType
-    , noCandidates : String
-    , overAllocated : String
-    , underAllocated : String
-    }
-    -> List Movement
-    -> Movement
-    -> Maybe String
-relatedCashflowWarning labels movements movement =
-    let
-        eligibleTargets : List Movement
-        eligibleTargets =
-            movements
-                |> List.filter (eligibleRelatedCashflowTarget labels.targetType movement)
-
-        selectedTargets : List Movement
-        selectedTargets =
-            selectedTargetMovements eligibleTargets movement
-    in
-    if List.isEmpty selectedTargets then
-        if List.isEmpty eligibleTargets then
-            Just labels.noCandidates
-
-        else
-            Nothing
-
-    else
-        amountComparisonWarning labels.overAllocated labels.underAllocated movements movement selectedTargets
-
-
-creditNoteWarning : List Movement -> Movement -> Maybe String
-creditNoteWarning movements movement =
-    let
-        eligibleTargets : List Movement
-        eligibleTargets =
-            movements
-                |> List.filter (eligibleCreditNoteTarget movement)
-
-        selectedTargets : List Movement
-        selectedTargets =
-            selectedTargetMovements eligibleTargets movement
-    in
-    if List.isEmpty selectedTargets then
-        Nothing
-
-    else
-        amountComparisonWarning
-            "La nota de crédito supera lo pendiente en las facturas seleccionadas. El sobrante quedará como crédito en exceso en la factura más antigua seleccionada."
-            "La nota de crédito no alcanza para compensar todas las facturas seleccionadas. Se aplicará primero a las más antiguas y quedará saldo pendiente."
-            movements
-            movement
-            selectedTargets
-
-
-amountComparisonWarning : String -> String -> List Movement -> Movement -> List Movement -> Maybe String
-amountComparisonWarning overAllocated underAllocated movements movement selectedTargets =
-    let
-        activeMovements : List Movement
-        activeMovements =
-            List.filter (\item -> item.deletedAt == Nothing && item.id /= movement.id) movements
-
-        existingAllocations : List InvoiceAllocation.Allocation
-        existingAllocations =
-            InvoiceAllocation.allocate activeMovements
-
-        remainingSelectedInSourceCurrency : Float
-        remainingSelectedInSourceCurrency =
-            selectedTargets
-                |> List.map (remainingDueInSourceCurrency existingAllocations movement)
-                |> List.sum
-
-        sourceAmount : Float
-        sourceAmount =
-            abs movement.inputAmount
-
-        tolerance : Float
-        tolerance =
-            toleranceFor movement.inputCurrency movement.exchangeRate
-    in
-    if sourceAmount > remainingSelectedInSourceCurrency + tolerance then
-        Just overAllocated
-
-    else if remainingSelectedInSourceCurrency > sourceAmount + tolerance then
-        Just underAllocated
-
-    else
-        Nothing
-
-
-remainingDueInSourceCurrency : List InvoiceAllocation.Allocation -> Movement -> Movement -> Float
-remainingDueInSourceCurrency allocations source target =
-    let
-        remainingDue : Float
-        remainingDue =
-            targetSettlement allocations target
-                |> .remainingDue
-    in
-    convertAmount source.exchangeRate target.inputCurrency source.inputCurrency remainingDue
-
-
-targetSettlement : List InvoiceAllocation.Allocation -> Movement -> InvoiceAllocation.DocumentSettlement
-targetSettlement allocations target =
-    case target.movementType of
-        SupplierCreditNoteMovement ->
-            InvoiceAllocation.creditNoteSettlementFor allocations target
-
-        _ ->
-            InvoiceAllocation.invoiceSettlementFor allocations target
-
-
-eligibleRelatedCashflowTarget : MovementType -> Movement -> Movement -> Bool
-eligibleRelatedCashflowTarget targetType source target =
-    target.deletedAt
+matchesProviderDocument : Provider -> MovementType -> Currency -> Movement -> Bool
+matchesProviderDocument provider targetType currency movement =
+    movement.deletedAt
         == Nothing
-        && target.accountId
-        == source.accountId
-        && target.movementType
+        && movement.movementType
         == targetType
+        && movement.inputCurrency
+        == currency
+        && Maybe.map .id movement.provider
+        == Just provider.id
 
 
-eligibleCreditNoteTarget : Movement -> Movement -> Bool
-eligibleCreditNoteTarget source target =
-    target.deletedAt
-        == Nothing
-        && target.accountId
-        == source.accountId
-        && target.movementType
-        == SupplierInvoiceMovement
-        && target.inputCurrency
-        == source.inputCurrency
+providerSelection : Config msg -> Selection
+providerSelection config =
+    case ( config.form.provider, config.inheritedProvider ) of
+        ( Unselected, Just provider ) ->
+            Existing provider
 
-
-selectedTargetMovements : List Movement -> Movement -> List Movement
-selectedTargetMovements eligibleTargets movement =
-    targetIds movement
-        |> List.filterMap (findMovementById eligibleTargets)
-
-
-targetIds : Movement -> List String
-targetIds movement =
-    movement.allocationIntent
-        |> Maybe.map .targetIds
-        |> Maybe.withDefault []
-
-
-findMovementById : List Movement -> String -> Maybe Movement
-findMovementById movements movementId =
-    movements
-        |> List.filter (\movement -> movement.id == movementId)
-        |> List.head
-
-
-convertAmount : Float -> Currency -> Currency -> Float -> Float
-convertAmount exchangeRate fromCurrency toCurrency amount =
-    case ( fromCurrency, toCurrency ) of
-        ( ARS, ARS ) ->
-            amount
-
-        ( USD, USD ) ->
-            amount
-
-        ( ARS, USD ) ->
-            amount / exchangeRate
-
-        ( USD, ARS ) ->
-            amount * exchangeRate
-
-
-toleranceFor : Currency -> Float -> Float
-toleranceFor currency exchangeRate =
-    case currency of
-        USD ->
-            1
-
-        ARS ->
-            exchangeRate
+        ( current, _ ) ->
+            Provider.withDefault config.providers current
 
 
 view : Config msg -> Html msg
@@ -339,7 +154,7 @@ view config =
 
         warningText : Maybe String
         warningText =
-            preSaveWarning config.exchangeRate config.accounts config.movements config.form
+            providerWarning config.movements config.form (Provider.resolve "preview-provider" config.providers (providerSelection config))
     in
     section [ class "panel movement-panel" ]
         [ Html.h2 [ class "section-title movement-title" ] [ text "Registrar movimiento" ]
@@ -433,8 +248,8 @@ view config =
 
               else
                 text ""
-            , if relatedCashflowPickerReplacesDescription config.form then
-                text ""
+            , if isInvoiceType config.form.movementType || isRelatedCashflow config.form then
+                providerControl config
 
               else
                 label [ class "description-field" ]
@@ -458,7 +273,7 @@ view config =
                         ]
                     ]
                 ]
-            , if isCashflowType config.form.movementType && not editing then
+            , if isCashflowType config.form.movementType then
                 label [ class "related-to-invoice-field" ]
                     [ input
                         [ type_ "checkbox"
@@ -471,7 +286,12 @@ view config =
 
               else
                 text ""
-            , allocationPicker config selectedAccountId
+            , if isRelatedCashflow config.form || config.form.movementType == SupplierCreditNoteMovement then
+                p [ class "invoice-credit-filter__note" ]
+                    [ text "Se aplica automáticamente al mismo proveedor y en la misma divisa, empezando por el vencimiento más antiguo." ]
+
+              else
+                text ""
             , if showsExchangeRate config.form then
                 exchangeRateView config
 
@@ -507,219 +327,53 @@ view config =
         ]
 
 
-type PickerMode
-    = ExpenseInvoiceTargets
-    | IncomeCreditNoteTargets
-    | CreditNoteInvoiceTargets
-
-
-allocationPicker : Config msg -> String -> Html msg
-allocationPicker config selectedAccountId =
-    case pickerMode config.form of
-        Nothing ->
-            text ""
-
-        Just mode ->
-            let
-                rows : List InvoiceReport.DocumentRow
-                rows =
-                    allocationRows config selectedAccountId mode
-            in
-            div [ class "allocation-picker" ]
-                [ div [ class "allocation-picker__header" ]
-                    [ strong [] [ text (pickerTitle mode) ]
-                    , span [] [ text (pickerHelp mode) ]
-                    ]
-                , if List.isEmpty rows then
-                    p [ class "allocation-picker__empty" ] [ text (pickerEmptyText mode) ]
-
-                  else
-                    div [ class "allocation-picker__list" ]
-                        (List.map (allocationTargetRow config) rows)
-                ]
-
-
-pickerMode : Form -> Maybe PickerMode
-pickerMode form =
-    case form.movementType of
-        ExpenseMovement ->
-            if form.relatedToInvoice then
-                Just ExpenseInvoiceTargets
-
-            else
-                Nothing
-
-        IncomeMovement ->
-            if form.relatedToInvoice then
-                Just IncomeCreditNoteTargets
-
-            else
-                Nothing
-
-        SupplierCreditNoteMovement ->
-            Just CreditNoteInvoiceTargets
-
-        SupplierInvoiceMovement ->
-            Nothing
-
-
-allocationRows : Config msg -> String -> PickerMode -> List InvoiceReport.DocumentRow
-allocationRows config selectedAccountId mode =
+providerControl : Config msg -> Html msg
+providerControl config =
     let
-        candidates : List Movement
-        candidates =
-            config.movements
-                |> List.filter (eligibleAllocationTarget config.form selectedAccountId mode)
-                |> List.sortWith compareByDateThenId
-    in
-    InvoiceReport.build config.movements candidates []
-        |> .rows
-        |> List.sortWith compareDocumentRowsByDateThenId
+        selection : Selection
+        selection =
+            providerSelection config
 
-
-eligibleAllocationTarget : Form -> String -> PickerMode -> Movement -> Bool
-eligibleAllocationTarget form selectedAccountId mode movement =
-    movement.deletedAt
-        == Nothing
-        && movement.accountId
-        == selectedAccountId
-        && movement.movementType
-        == targetMovementType mode
-        && (case mode of
-                CreditNoteInvoiceTargets ->
-                    movement.inputCurrency == form.currency
+        addingProvider : Maybe String
+        addingProvider =
+            case selection of
+                New name ->
+                    Just name
 
                 _ ->
-                    True
-           )
-
-
-targetMovementType : PickerMode -> MovementType
-targetMovementType mode =
-    case mode of
-        ExpenseInvoiceTargets ->
-            SupplierInvoiceMovement
-
-        IncomeCreditNoteTargets ->
-            SupplierCreditNoteMovement
-
-        CreditNoteInvoiceTargets ->
-            SupplierInvoiceMovement
-
-
-allocationTargetRow : Config msg -> InvoiceReport.DocumentRow -> Html msg
-allocationTargetRow config documentRow =
-    let
-        movement : Movement
-        movement =
-            documentRow.movement
-
-        selected : Bool
-        selected =
-            selectedTargetIds config.form
-                |> List.member movement.id
+                    Nothing
     in
-    label
-        [ class "allocation-target-row"
-        , classList [ ( "allocation-target-row--selected", selected ) ]
-        ]
-        [ input
-            [ type_ "checkbox"
-            , checked selected
-            , onClick (config.onToggleAllocationTarget movement.id (not selected))
+    div [ class "provider-field form-grid" ]
+        [ label []
+            [ text "Proveedor"
+            , select [ onInput (Provider.choose config.providers >> config.onProvider) ]
+                (option [ value "unselected", Html.Attributes.selected (selection == Unselected), Html.Attributes.disabled True ] [ text "Seleccionar proveedor" ]
+                    :: List.map
+                        (\provider ->
+                            option [ value provider.id, Html.Attributes.selected (selection == Existing provider) ] [ text provider.name ]
+                        )
+                        config.providers
+                    ++ [ option [ value "new", Html.Attributes.selected (addingProvider /= Nothing) ] [ text "Nuevo proveedor…" ] ]
+                )
             ]
-            []
-        , div [ class "allocation-target-row__body" ]
-            [ span [ class "allocation-target-row__title" ] [ text (documentTitle movement) ]
-            , span [ class "allocation-target-row__meta" ]
-                [ text
-                    ("Vence "
-                        ++ Date.formatDate Date.NumericDate movement.date
-                        ++ " · "
-                        ++ formatMoney movement.inputCurrency movement.inputAmount
-                    )
-                ]
-            , span [ class "allocation-target-row__meta" ]
-                [ text
-                    ("Estado: "
-                        ++ documentRow.statusLabel
-                        ++ " · Pendiente: "
-                        ++ formatMoney documentRow.settlement.currency documentRow.settlement.remainingDue
-                    )
-                ]
-            ]
+        , case addingProvider of
+            Just name ->
+                div []
+                    [ label []
+                        [ text "Nombre del proveedor"
+                        , input [ type_ "text", value name, onInput (New >> config.onProvider) ] []
+                        ]
+                    , if List.isEmpty config.providers then
+                        p [ class "movement-warning" ]
+                            [ text "Al guardar el primer proveedor, las facturas y notas de crédito anteriores sin proveedor mostrarán este nombre. No se modificarán sus registros." ]
+
+                      else
+                        text ""
+                    ]
+
+            Nothing ->
+                text ""
         ]
-
-
-selectedTargetIds : Form -> List String
-selectedTargetIds form =
-    form.allocationIntent
-        |> Maybe.map .targetIds
-        |> Maybe.withDefault []
-
-
-documentTitle : Movement -> String
-documentTitle movement =
-    case movement.documentNumber of
-        Just number ->
-            number
-
-        Nothing ->
-            "Sin número"
-
-
-pickerTitle : PickerMode -> String
-pickerTitle mode =
-    case mode of
-        ExpenseInvoiceTargets ->
-            "Facturas a pagar"
-
-        IncomeCreditNoteTargets ->
-            "Notas de crédito a cobrar"
-
-        CreditNoteInvoiceTargets ->
-            "Facturas a compensar"
-
-
-pickerHelp : PickerMode -> String
-pickerHelp mode =
-    case mode of
-        ExpenseInvoiceTargets ->
-            "Selecciona una o más facturas de esta cuenta."
-
-        IncomeCreditNoteTargets ->
-            "Selecciona una o más notas de crédito de esta cuenta."
-
-        CreditNoteInvoiceTargets ->
-            "Selecciona facturas de esta cuenta y divisa para aplicar la nota."
-
-
-pickerEmptyText : PickerMode -> String
-pickerEmptyText mode =
-    case mode of
-        ExpenseInvoiceTargets ->
-            "No hay facturas en esta cuenta para seleccionar."
-
-        IncomeCreditNoteTargets ->
-            "No hay notas de crédito en esta cuenta para seleccionar."
-
-        CreditNoteInvoiceTargets ->
-            "No hay facturas de esta cuenta y divisa para compensar."
-
-
-compareDocumentRowsByDateThenId : InvoiceReport.DocumentRow -> InvoiceReport.DocumentRow -> Order
-compareDocumentRowsByDateThenId left right =
-    compareByDateThenId left.movement right.movement
-
-
-compareByDateThenId : Movement -> Movement -> Order
-compareByDateThenId left right =
-    case compare left.date right.date of
-        EQ ->
-            compare left.id right.id
-
-        order ->
-            order
 
 
 selectedOrDefaultAccountId : String -> List Account -> String

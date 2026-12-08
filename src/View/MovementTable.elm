@@ -1,15 +1,24 @@
 module View.MovementTable exposing (Config, view)
 
 import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), SortDirection(..), SortField(..), currencyToString, descriptionDisplay, isInvoiceRelatedCashflow, movementsFor, summarizeMoney)
-import Html exposing (Html, button, div, input, label, p, section, span, table, tbody, td, text, th, thead, tr)
+import Dict exposing (Dict)
+import Html exposing (Html, button, div, input, label, p, section, span, table, tbody, td, text, tfoot, th, thead, tr)
 import Html.Attributes exposing (attribute, checked, class, classList, for, id, name, type_)
 import Html.Events exposing (onClick)
+import InvoiceAllocation exposing (Allocation)
+import LedgerTotals
+import Pagination
+import Provider
+import Set exposing (Set)
 import Util.Date exposing (DateDisplay(..), formatDate)
 import Util.Format exposing (formatMoney, formatNumber)
+import View.AllocationDetail as AllocationDetail
+import View.Pagination as PageNavigation
 
 
 type alias Config msg =
     { expenses : List Movement
+    , pagination : PageNavigation.Config msg
     , accounts : List Account
     , filterWindow : FilterWindow
     , hiddenAccountIds : List String
@@ -17,7 +26,7 @@ type alias Config msg =
     , displayCurrency : Currency
     , showInputAmountColumn : Bool
     , showExchangeRateColumn : Bool
-    , payable : MoneyTotal
+    , totals : LedgerTotals.Totals
     , sortField : SortField
     , sortDirection : SortDirection
     , onSelectFilter : FilterWindow -> msg
@@ -31,6 +40,7 @@ type alias Config msg =
     , onExportXlsx : msg
     , onDelete : String -> msg
     , onEdit : String -> msg
+    , allocationDetail : AllocationDetail.Config msg
     , onSelectInvoiceView : msg
     }
 
@@ -65,60 +75,94 @@ view config =
 
 expenseTableBody : Config msg -> Html msg
 expenseTableBody config =
-    if List.isEmpty config.expenses then
-        p [ class "empty" ] [ text "Todavía no hay movimientos para este período." ]
+    let
+        ( rows, navigation ) =
+            Pagination.slice config.pagination.state config.expenses
 
-    else
-        let
-            visibleAccounts : List Account
-            visibleAccounts =
-                List.filter (\a -> not (List.member a.id config.hiddenAccountIds)) config.accounts
-        in
-        div []
-            [ div [ class "table-wrap" ]
-                [ table [ class "expense-table" ]
-                    [ thead []
-                        [ tr []
-                            ([ sortableHeader config SortByDate "" "Fecha"
-                             , sortableHeader config SortByAccount "" "Cuenta"
-                             , sortableHeader config SortByDescription "" "Descripción"
-                             ]
-                                ++ (if config.showInputAmountColumn then
-                                        [ th [ class "numeric" ] [ button [ type_ "button", class "non-sort-button" ] [ text "Ingresado" ] ] ]
+        columns : Int
+        columns =
+            5 + List.length (List.filter identity [ config.showInputAmountColumn, config.showExchangeRateColumn ])
 
-                                    else
-                                        []
-                                   )
-                                ++ (if config.showExchangeRateColumn then
-                                        [ sortableHeader config SortByExchangeRate "numeric" "Cotización (USD/ARS)" ]
+        movementsById : Dict String Movement
+        movementsById =
+            config.allocationDetail.movements
+                |> List.map (\movement -> ( movement.id, movement ))
+                |> Dict.fromList
 
-                                    else
-                                        []
-                                   )
-                                ++ [ sortableHeader config
-                                        (case config.displayCurrency of
-                                            ARS ->
-                                                SortByPesos
+        targetsBySource : Dict String (Set String)
+        targetsBySource =
+            List.foldl addAllocationTarget Dict.empty config.totals.invoiceReport.allocations
 
-                                            USD ->
-                                                SortByDollars
-                                        )
-                                        "numeric"
-                                        (case config.displayCurrency of
-                                            ARS ->
-                                                "Total (ARS)"
+        viewRow : Movement -> List (Html msg)
+        viewRow movement =
+            let
+                source : Movement
+                source =
+                    Dict.get movement.id movementsById |> Maybe.withDefault movement
 
-                                            USD ->
-                                                "Total (USD)"
-                                        )
-                                   , th [ class "actions-header" ] [ button [ type_ "button", class "non-sort-button" ] [ text "Editar/Borrar" ] ]
-                                   ]
-                            )
-                        ]
-                    , tbody [] (List.map (movementRow config.dateDisplay config.displayCurrency config.showInputAmountColumn config.showExchangeRateColumn config.onEdit config.onDelete) config.expenses ++ subtotalRows config visibleAccounts)
+                targets : List Movement
+                targets =
+                    Dict.get movement.id targetsBySource
+                        |> Maybe.withDefault Set.empty
+                        |> Set.toList
+                        |> List.filterMap (\targetId -> Dict.get targetId movementsById)
+                        |> List.sortBy (\target -> ( target.date, target.id ))
+            in
+            AllocationDetail.withRow columns config.allocationDetail movement.id (movementRow config targets source)
+    in
+    div []
+        [ PageNavigation.controls config.pagination navigation
+        , if List.isEmpty rows then
+            p [ class "empty" ] [ text "Todavía no hay movimientos para este período." ]
+
+          else
+            text ""
+        , div [ class "table-wrap" ]
+            [ table [ class "expense-table" ]
+                [ thead []
+                    [ tr []
+                        ([ sortableHeader config SortByDate "" "Fecha"
+                         , sortableHeader config SortByAccount "" "Cuenta"
+                         , sortableHeader config SortByDescription "" "Descripción"
+                         ]
+                            ++ (if config.showInputAmountColumn then
+                                    [ th [ class "numeric" ] [ button [ type_ "button", class "non-sort-button" ] [ text "Ingresado" ] ] ]
+
+                                else
+                                    []
+                               )
+                            ++ (if config.showExchangeRateColumn then
+                                    [ sortableHeader config SortByExchangeRate "numeric" "Cotización (USD/ARS)" ]
+
+                                else
+                                    []
+                               )
+                            ++ [ sortableHeader config
+                                    (case config.displayCurrency of
+                                        ARS ->
+                                            SortByPesos
+
+                                        USD ->
+                                            SortByDollars
+                                    )
+                                    "numeric"
+                                    (case config.displayCurrency of
+                                        ARS ->
+                                            "Total (ARS)"
+
+                                        USD ->
+                                            "Total (USD)"
+                                    )
+                               , th [ class "actions-header" ] [ button [ type_ "button", class "non-sort-button" ] [ text "Editar/Borrar" ] ]
+                               ]
+                        )
                     ]
+                , tbody []
+                    (List.concatMap viewRow rows ++ PageNavigation.pageRow columns config.pagination navigation)
+                , tfoot [] (historicalSummaryRows config columns)
                 ]
             ]
+        ]
 
 
 filterControls : Config msg -> Html msg
@@ -267,30 +311,51 @@ exportControls config =
         ]
 
 
-movementRow : DateDisplay -> Currency -> Bool -> Bool -> (String -> msg) -> (String -> msg) -> Movement -> Html msg
-movementRow dateDisplay displayCurrency showInputAmountColumn showExchangeRateColumn onEdit onDelete movement =
+addAllocationTarget : Allocation -> Dict String (Set String) -> Dict String (Set String)
+addAllocationTarget allocation =
+    Dict.update allocation.sourceMovementId
+        (\targets -> Just (Set.insert allocation.targetMovementId (Maybe.withDefault Set.empty targets)))
+
+
+movementRow : Config msg -> List Movement -> Movement -> Html msg
+movementRow config targets movement =
     let
         totalValue : Float
         totalValue =
-            valueForCurrency displayCurrency movement
+            valueForCurrency config.displayCurrency movement
 
         isConverted : Bool
         isConverted =
-            movement.inputCurrency /= displayCurrency
+            movement.inputCurrency /= config.displayCurrency
+
+        hasInvoiceLink : Bool
+        hasInvoiceLink =
+            isInvoiceRelatedCashflow movement || movement.allocationIntent /= Nothing
     in
-    tr []
-        ([ td [ attribute "data-label" "Fecha" ] [ text (formatDate dateDisplay movement.date) ]
+    tr [ classList [ ( "has-allocation-detail", AllocationDetail.isExpanded config.allocationDetail movement.id ) ] ]
+        ([ td [ attribute "data-label" "Fecha" ] [ text (formatDate config.dateDisplay movement.date) ]
          , td [ attribute "data-label" "Cuenta" ] [ text movement.accountName ]
          , td [ attribute "data-label" "Descripción" ]
-            [ span [] [ text (descriptionDisplay movement) ]
-            , if isInvoiceRelatedCashflow movement then
-                span [ class "invoice-badge" ] [ text "Factura" ]
+            [ if hasInvoiceLink then
+                div [ class "payment-applications" ]
+                    [ span [] [ text (Provider.display movement.provider) ]
+                    , span [ class "invoice-badge" ]
+                        [ text
+                            (if movement.movementType == IncomeMovement then
+                                "Relacionado con nota de crédito"
+
+                             else
+                                "Relacionado con factura"
+                            )
+                        ]
+                    , p [ class "payment-applications__targets" ] [ text (applicationSummary config.dateDisplay movement.movementType targets) ]
+                    ]
 
               else
-                text ""
+                text (descriptionDisplay movement)
             ]
          ]
-            ++ (if showInputAmountColumn then
+            ++ (if config.showInputAmountColumn then
                     let
                         displayAmount : Float
                         displayAmount =
@@ -312,7 +377,7 @@ movementRow dateDisplay displayCurrency showInputAmountColumn showExchangeRateCo
                 else
                     []
                )
-            ++ (if showExchangeRateColumn then
+            ++ (if config.showExchangeRateColumn then
                     [ td [ attribute "data-label" "Cotización", class "numeric" ] [ text (formatMoney ARS movement.exchangeRate) ] ]
 
                 else
@@ -328,7 +393,7 @@ movementRow dateDisplay displayCurrency showInputAmountColumn showExchangeRateCo
                             , ( "movement-total--converted", isConverted )
                             ]
                         ]
-                        [ span [ class "movement-total__value" ] [ text (formatMoney displayCurrency totalValue) ]
+                        [ span [ class "movement-total__value" ] [ text (formatMoney config.displayCurrency totalValue) ]
                         , if isConverted then
                             span [ class "movement-total__badge" ] [ text ("Convertido a " ++ formatNumber movement.exchangeRate ++ " ARS/USD") ]
 
@@ -337,21 +402,61 @@ movementRow dateDisplay displayCurrency showInputAmountColumn showExchangeRateCo
                         ]
                     ]
                , td [ class "action-cell", attribute "data-label" "" ]
-                    [ button
+                    [ if hasInvoiceLink then
+                        AllocationDetail.inspectButton config.allocationDetail movement.id "Ver aplicaciones"
+
+                      else
+                        text ""
+                    , button
                         [ type_ "button"
                         , class "edit-button"
-                        , onClick (onEdit movement.id)
+                        , onClick (config.onEdit movement.id)
                         ]
                         [ text "✎" ]
                     , button
                         [ type_ "button"
                         , class "delete-button"
-                        , onClick (onDelete movement.id)
+                        , onClick (config.onDelete movement.id)
                         ]
                         [ text "×" ]
                     ]
                ]
         )
+
+
+applicationSummary : DateDisplay -> MovementType -> List Movement -> String
+applicationSummary dateDisplay movementType targets =
+    case targets of
+        [] ->
+            "Sin aplicar"
+
+        _ ->
+            let
+                label : String
+                label =
+                    if movementType == IncomeMovement then
+                        "Notas de crédito: "
+
+                    else
+                        "Facturas: "
+
+                documentLabel : Movement -> String
+                documentLabel document =
+                    document.documentNumber
+                        |> Maybe.withDefault ("Sin número (" ++ formatDate dateDisplay document.date ++ ")")
+
+                remaining : Int
+                remaining =
+                    List.length targets - 2
+            in
+            label
+                ++ String.join ", " (List.map documentLabel (List.take 2 targets))
+                ++ (if remaining > 0 then
+                        " +" ++ String.fromInt remaining
+
+                    else
+                        ""
+                   )
 
 
 valueForCurrency : Currency -> { a | ars : Float, usd : Float } -> Float
@@ -418,29 +523,21 @@ sortableHeader config sortField alignment labelText =
         ]
 
 
-subtotalRows : Config msg -> List Account -> List (Html msg)
-subtotalRows config accounts =
+historicalSummaryRows : Config msg -> Int -> List (Html msg)
+historicalSummaryRows config columns =
     let
-        cashOnHand : MoneyTotal
-        cashOnHand =
-            summarizeMoney config.expenses
-
-        total : MoneyTotal
-        total =
-            { ars = cashOnHand.ars + config.payable.ars
-            , usd = cashOnHand.usd + config.payable.usd
-            }
+        amountRow : String -> String -> Maybe msg -> MoneyTotal -> Html msg
+        amountRow labelText rowClass onSelect total =
+            totalRow config.displayCurrency config.showInputAmountColumn config.showExchangeRateColumn (text labelText) rowClass onSelect total
     in
-    List.map (\account -> totalRow config.displayCurrency config.showInputAmountColumn config.showExchangeRateColumn (text ("Subtotal " ++ account.name)) "subtotal" Nothing (summarizeMoney (movementsFor account config.expenses))) accounts
-        ++ [ totalRow config.displayCurrency
-                config.showInputAmountColumn
-                config.showExchangeRateColumn
-                (text "Saldo pendiente (facturas)")
-                "summary-divider subtotal clickable-summary-row"
-                (Just config.onSelectInvoiceView)
-                config.payable
-           , totalRow config.displayCurrency config.showInputAmountColumn config.showExchangeRateColumn (text "Saldo de caja (movimientos)") "subtotal" Nothing cashOnHand
-           , totalRow config.displayCurrency config.showInputAmountColumn config.showExchangeRateColumn (text "Posición neta") "grand-total" Nothing total
+    tr [ class "historical-summary-heading" ]
+        [ th [ attribute "colspan" (String.fromInt columns) ] [ text LedgerTotals.heading ] ]
+        :: List.map
+            (\account -> amountRow ("Subtotal " ++ account.name) "subtotal" Nothing (summarizeMoney (movementsFor account config.totals.cashflows)))
+            config.accounts
+        ++ [ amountRow "Saldo pendiente (facturas)" "summary-divider subtotal clickable-summary-row" (Just config.onSelectInvoiceView) config.totals.invoiceReport.summary.payable
+           , amountRow "Saldo de caja (movimientos)" "subtotal" Nothing config.totals.cashOnHand
+           , amountRow "Posición neta" "grand-total" Nothing config.totals.netPosition
            ]
 
 

@@ -125,17 +125,29 @@ allocateCreditNoteSource activeMovements existingAllocations source =
 
 allocateSource : List Movement -> List Allocation -> AllocationKind -> MovementType -> Float -> Movement -> List Allocation
 allocateSource activeMovements existingAllocations kind targetType sourceAmount source =
-    case source.allocationIntent of
-        Nothing ->
-            []
+    case source.provider of
+        Just _ ->
+            if kind == CreditNoteToInvoice || source.relatedToInvoice then
+                activeMovements
+                    |> List.filter (eligibleTarget kind targetType source)
+                    |> sortTargets
+                    |> allocateOldestDueFirst existingAllocations
+                        kind
+                        source
+                        { targetSelectionSource = ProviderDynamicTargets, strategy = ProviderOldestDueFirst }
+                        sourceAmount
 
-        Just intent ->
-            let
-                selectedTargets : List Movement
-                selectedTargets =
+            else
+                []
+
+        Nothing ->
+            case source.allocationIntent of
+                Nothing ->
+                    []
+
+                Just intent ->
                     selectedTargetMovements activeMovements kind targetType source intent
-            in
-            allocateOldestDueFirst existingAllocations kind source intent sourceAmount selectedTargets
+                        |> allocateOldestDueFirst existingAllocations kind source intent sourceAmount
 
 
 selectedTargetMovements : List Movement -> AllocationKind -> MovementType -> Movement -> AllocationIntent -> List Movement
@@ -149,50 +161,63 @@ selectedTargetMovements activeMovements kind targetType source intent =
 
 eligibleTarget : AllocationKind -> MovementType -> Movement -> Movement -> Bool
 eligibleTarget kind targetType source target =
-    target.deletedAt
-        == Nothing
-        && target.accountId
-        == source.accountId
-        && target.movementType
+    target.movementType
         == targetType
-        && (case kind of
-                CreditNoteToInvoice ->
-                    target.inputCurrency == source.inputCurrency
+        && (case source.provider of
+                Just provider ->
+                    Maybe.map .id target.provider == Just provider.id && target.inputCurrency == source.inputCurrency
 
-                _ ->
-                    True
+                Nothing ->
+                    target.provider
+                        == Nothing
+                        && target.accountId
+                        == source.accountId
+                        && (kind /= CreditNoteToInvoice || target.inputCurrency == source.inputCurrency)
            )
 
 
-allocateOldestDueFirst : List Allocation -> AllocationKind -> Movement -> AllocationIntent -> Float -> List Movement -> List Allocation
-allocateOldestDueFirst existingAllocations kind source intent sourceAmount selectedTargets =
-    case selectedTargets of
-        [] ->
-            []
+type alias AllocationMethod fields =
+    { fields | targetSelectionSource : TargetSelectionSource, strategy : AllocationStrategy }
 
-        oldestTarget :: _ ->
-            let
-                initialState : AllocationState
-                initialState =
-                    { allocations = existingAllocations
-                    , sourceAllocations = []
-                    , remainingSourceAmount = sourceAmount
-                    }
 
-                allocatedState : AllocationState
-                allocatedState =
-                    List.foldl (allocateTarget kind source intent) initialState selectedTargets
-            in
-            if allocatedState.remainingSourceAmount > toleranceFor source.inputCurrency source.exchangeRate then
-                let
-                    overpayAllocation : Allocation
-                    overpayAllocation =
-                        allocationRecord kind source intent oldestTarget allocatedState.remainingSourceAmount
-                in
-                allocatedState.sourceAllocations ++ [ overpayAllocation ]
+allocateOldestDueFirst : List Allocation -> AllocationKind -> Movement -> AllocationMethod fields -> Float -> List Movement -> List Allocation
+allocateOldestDueFirst existingAllocations kind source method sourceAmount selectedTargets =
+    let
+        initialState : AllocationState
+        initialState =
+            { allocations = existingAllocations
+            , sourceAllocations = []
+            , remainingSourceAmount = sourceAmount
+            }
+
+        allocatedState : AllocationState
+        allocatedState =
+            List.foldl (allocateTarget kind source method) initialState selectedTargets
+    in
+    if allocatedState.remainingSourceAmount > toleranceForMovement source source.inputCurrency then
+        case surplusTarget source kind selectedTargets of
+            Just target ->
+                allocatedState.sourceAllocations ++ [ allocationRecord kind source method target allocatedState.remainingSourceAmount ]
+
+            Nothing ->
+                allocatedState.sourceAllocations
+
+    else
+        allocatedState.sourceAllocations
+
+
+surplusTarget : Movement -> AllocationKind -> List Movement -> Maybe Movement
+surplusTarget source kind sortedTargets =
+    case source.provider of
+        Nothing ->
+            List.head sortedTargets
+
+        Just _ ->
+            if kind == IncomeToCreditNote then
+                Nothing
 
             else
-                allocatedState.sourceAllocations
+                sortedTargets |> List.reverse |> List.head
 
 
 type alias AllocationState =
@@ -202,16 +227,16 @@ type alias AllocationState =
     }
 
 
-allocateTarget : AllocationKind -> Movement -> AllocationIntent -> Movement -> AllocationState -> AllocationState
-allocateTarget kind source intent target state =
+allocateTarget : AllocationKind -> Movement -> AllocationMethod fields -> Movement -> AllocationState -> AllocationState
+allocateTarget kind source method target state =
     let
         sourceTolerance : Float
         sourceTolerance =
-            toleranceFor source.inputCurrency source.exchangeRate
+            toleranceForMovement source source.inputCurrency
 
         targetTolerance : Float
         targetTolerance =
-            toleranceFor target.inputCurrency source.exchangeRate
+            toleranceForMovement source target.inputCurrency
 
         remainingDue : Float
         remainingDue =
@@ -236,7 +261,7 @@ allocateTarget kind source intent target state =
 
             allocation : Allocation
             allocation =
-                allocationRecord kind source intent target amountInSourceCurrency
+                allocationRecord kind source method target amountInSourceCurrency
         in
         { allocations = state.allocations ++ [ allocation ]
         , sourceAllocations = state.sourceAllocations ++ [ allocation ]
@@ -244,8 +269,8 @@ allocateTarget kind source intent target state =
         }
 
 
-allocationRecord : AllocationKind -> Movement -> AllocationIntent -> Movement -> Float -> Allocation
-allocationRecord kind source intent target amountInSourceCurrency =
+allocationRecord : AllocationKind -> Movement -> AllocationMethod fields -> Movement -> Float -> Allocation
+allocationRecord kind source method target amountInSourceCurrency =
     { kind = kind
     , sourceMovementId = source.id
     , targetMovementId = target.id
@@ -253,8 +278,8 @@ allocationRecord kind source intent target amountInSourceCurrency =
     , sourceCurrency = source.inputCurrency
     , amountInTargetCurrency = convertAmount source.exchangeRate source.inputCurrency target.inputCurrency amountInSourceCurrency
     , targetCurrency = target.inputCurrency
-    , targetSelectionSource = intent.targetSelectionSource
-    , strategy = intent.strategy
+    , targetSelectionSource = method.targetSelectionSource
+    , strategy = method.strategy
     }
 
 
@@ -269,7 +294,7 @@ invoiceSettlementFor allocations invoice =
 
 resolveAutoTargets : List Movement -> Movement -> Maybe AllocationIntent
 resolveAutoTargets movements source =
-    if not source.relatedToInvoice || source.allocationIntent /= Nothing then
+    if source.provider /= Nothing || not source.relatedToInvoice || source.allocationIntent /= Nothing then
         source.allocationIntent
 
     else
@@ -341,6 +366,7 @@ autoTargetType movementType =
 
 autoEligibleTarget : Movement -> MovementType -> List Allocation -> Movement -> Bool
 autoEligibleTarget source targetType allocations target =
+    -- Legacy save-time links are hints for descriptions and provider inference, not authorization to allocate.
     target.accountId
         == source.accountId
         && target.movementType
@@ -397,17 +423,12 @@ settlementFor document allocatedAmount =
     , nominalAmount = nominalAmount
     , allocatedAmount = allocatedAmount
     , remainingDue = remainingDue
-    , status = statusFor document.inputCurrency document.exchangeRate allocatedAmount remainingDue
+    , status = statusFor (toleranceForMovement document document.inputCurrency) allocatedAmount remainingDue
     }
 
 
-statusFor : Currency -> Float -> Float -> Float -> DocumentStatus
-statusFor currency exchangeRate allocatedAmount remainingDue =
-    let
-        tolerance : Float
-        tolerance =
-            toleranceFor currency exchangeRate
-    in
+statusFor : Float -> Float -> Float -> DocumentStatus
+statusFor tolerance allocatedAmount remainingDue =
     if allocatedAmount <= tolerance then
         Pending
 
@@ -447,6 +468,17 @@ convertAmount exchangeRate fromCurrency toCurrency amount =
 
         ( USD, ARS ) ->
             amount * exchangeRate
+
+
+toleranceForMovement : Movement -> Currency -> Float
+toleranceForMovement movement currency =
+    case movement.provider of
+        Just _ ->
+            -- Ignore sub-cent noise without dropping a whole cent.
+            0.005
+
+        Nothing ->
+            toleranceFor currency movement.exchangeRate
 
 
 toleranceFor : Currency -> Float -> Float

@@ -50,6 +50,7 @@ const app = Elm.Main.init({
 setupFirebaseAuth(app);
 setupLastAccountStorage(app);
 
+
 app.ports.focusAccountTool.subscribe(() => {
   focusAccountTool();
 });
@@ -156,6 +157,7 @@ function downloadBlob(filename, mimeType, content) {
 
 function setupFirebaseAuth(app) {
   if (!hasFirebaseConfig(firebaseConfig)) {
+    setupLedgerStorage(app, null, null);
     setupExchangeRateLookup(app, null, null);
     app.ports.authStateChanged.send({ status: "unconfigured" });
     return;
@@ -166,7 +168,7 @@ function setupFirebaseAuth(app) {
   const db = getFirestore(firebaseApp);
   const provider = new GoogleAuthProvider();
 
-  setupFirestore(app, auth, db);
+  setupLedgerStorage(app, auth, db);
   setupExchangeRateLookup(app, auth, db);
 
   onAuthStateChanged(auth, async (user) => {
@@ -361,10 +363,10 @@ function setupExchangeRateLookup(app, auth, db) {
   });
 }
 
-function setupFirestore(app, auth, db) {
+function setupLedgerStorage(app, auth, db) {
   app.ports.loadLedgerData.subscribe(async ({ ledgerId }) => {
     try {
-      if (ledgerId === LOCAL_LEDGER_ID || !auth.currentUser?.uid) {
+      if (ledgerId === LOCAL_LEDGER_ID || !auth?.currentUser?.uid) {
         emitLocalLedger(app, getLocalLedgerPayload());
         return;
       }
@@ -393,7 +395,7 @@ function setupFirestore(app, auth, db) {
       return;
     }
 
-    if (ledgerId === LOCAL_LEDGER_ID || !auth.currentUser?.uid) {
+    if (ledgerId === LOCAL_LEDGER_ID || !auth?.currentUser?.uid) {
       const localLedger = getLocalLedgerPayload();
       const actualSeq = (localLedger.lastEventSequence || 0) + 1;
       const localEvent = { ...event, sequence: actualSeq };
@@ -458,7 +460,7 @@ function setupFirestore(app, auth, db) {
 
   app.ports.saveAccount.subscribe(async ({ ledgerId, name }) => {
     try {
-      if (ledgerId === LOCAL_LEDGER_ID || !auth.currentUser?.uid) {
+      if (ledgerId === LOCAL_LEDGER_ID || !auth?.currentUser?.uid) {
         const trimmedName = String(name || "").trim();
         if (!trimmedName) {
           throw new Error("El nombre de la cuenta no puede estar vacío.");
@@ -516,7 +518,7 @@ function setupFirestore(app, auth, db) {
 
   app.ports.deleteAccount.subscribe(async ({ ledgerId, accountId }) => {
     try {
-      if (ledgerId === LOCAL_LEDGER_ID || !auth.currentUser?.uid) {
+      if (ledgerId === LOCAL_LEDGER_ID || !auth?.currentUser?.uid) {
         const localLedger = getLocalLedgerPayload();
         const deletedAt = new Date().toISOString();
         emitLocalLedger(
@@ -585,6 +587,7 @@ function setupFirestore(app, auth, db) {
   });
 
   app.ports.inviteLedgerGuest.subscribe(async ({ ledgerId, email }) => {
+    if (!db) return;
     try {
       await ensureLedger(auth, db, ledgerId);
       const normalizedEmail = normalizeEmail(email);
@@ -647,6 +650,7 @@ function setupFirestore(app, auth, db) {
   });
 
   app.ports.removeLedgerGuest.subscribe(async ({ ledgerId, uid }) => {
+    if (!db) return;
     try {
       await ensureLedger(auth, db, ledgerId);
       const ledgerRef = doc(db, "ledgers", ledgerId);
@@ -682,7 +686,7 @@ function setupFirestore(app, auth, db) {
 
   app.ports.updateLedgerName.subscribe(async ({ ledgerId, name }) => {
     try {
-      if (ledgerId === LOCAL_LEDGER_ID || !auth.currentUser?.uid) {
+      if (ledgerId === LOCAL_LEDGER_ID || !auth?.currentUser?.uid) {
         const trimmedName = String(name || "").trim();
         if (!trimmedName) {
           throw new Error("El nombre del libro contable no puede estar vacío.");
@@ -736,6 +740,7 @@ function setupFirestore(app, auth, db) {
   });
 
   app.ports.prepareLocalMigration.subscribe(async () => {
+    if (!db) return;
     try {
       await ensureUserEmailIndex(auth, db);
       await ensurePersonalLedger(auth, db);
@@ -760,6 +765,7 @@ function setupFirestore(app, auth, db) {
   });
 
   app.ports.mergeLocalLedgerToFirestore.subscribe(async ({ ledgerId }) => {
+    if (!db) return;
     try {
       await ensureUserEmailIndex(auth, db);
       await ensurePersonalLedger(auth, db);
@@ -1339,6 +1345,10 @@ function loadStartupLedgerCache() {
   try {
     const localLedger = loadLocalLedgerCache();
     if (hasLocalLedgerData(localLedger)) {
+      return localLedger;
+    }
+
+    if (!hasFirebaseConfig(firebaseConfig)) {
       return localLedger;
     }
 

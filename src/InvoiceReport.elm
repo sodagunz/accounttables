@@ -1,12 +1,47 @@
 module InvoiceReport exposing
-    ( DocumentRow
+    ( DocumentFilter(..)
+    , DocumentRow
     , Report
     , Summary
     , build
+    , hasInvoiceCredit
+    , selectRows
     )
 
 import Accounting exposing (Currency(..), MoneyTotal, Movement, MovementType(..), invoiceTotal, negateMoney, summarizeMoney)
 import InvoiceAllocation exposing (Allocation, AllocationKind(..), DocumentSettlement, DocumentStatus(..))
+
+
+type DocumentFilter
+    = PendingDocuments
+    | AllDocuments
+    | CreditInvoices
+
+
+hasInvoiceCredit : DocumentRow -> Bool
+hasInvoiceCredit row =
+    row.movement.movementType == SupplierInvoiceMovement && row.settlement.status == OverSettled
+
+
+selectRows : DocumentFilter -> List DocumentRow -> List DocumentRow
+selectRows filter rows =
+    let
+        matches : DocumentRow -> Bool
+        matches row =
+            case filter of
+                AllDocuments ->
+                    True
+
+                CreditInvoices ->
+                    hasInvoiceCredit row
+
+                PendingDocuments ->
+                    row.settlement.status == Pending || row.settlement.status == PartiallySettled || hasInvoiceCredit row
+    in
+    rows
+        |> List.filter matches
+        |> List.sortBy (\row -> ( row.movement.date, row.movement.id ))
+        |> List.reverse
 
 
 type alias DocumentRow =
@@ -48,7 +83,7 @@ build allMovements displayedDocuments displayedRelatedCashflows =
 
         usesAllocation : Bool
         usesAllocation =
-            List.any hasAllocationIntent allMovements
+            List.any usesDocumentAllocation allMovements
     in
     { rows = rows
     , allocations = allocations
@@ -56,9 +91,27 @@ build allMovements displayedDocuments displayedRelatedCashflows =
     }
 
 
-hasAllocationIntent : Movement -> Bool
-hasAllocationIntent movement =
-    movement.allocationIntent /= Nothing
+usesDocumentAllocation : Movement -> Bool
+usesDocumentAllocation movement =
+    movement.allocationIntent
+        /= Nothing
+        || (movement.deletedAt == Nothing && movement.provider /= Nothing && isProviderSettlementMovement movement)
+
+
+isProviderSettlementMovement : Movement -> Bool
+isProviderSettlementMovement movement =
+    case movement.movementType of
+        SupplierInvoiceMovement ->
+            True
+
+        SupplierCreditNoteMovement ->
+            True
+
+        ExpenseMovement ->
+            movement.relatedToInvoice
+
+        IncomeMovement ->
+            movement.relatedToInvoice
 
 
 documentRow : List Allocation -> Movement -> DocumentRow

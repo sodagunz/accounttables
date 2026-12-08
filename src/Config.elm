@@ -9,9 +9,11 @@ module Config exposing
 
 import Accounting exposing (FilterWindow, SortField)
 import Events
+import InvoiceReport
 import Json.Encode as Encode
 import Ledger
 import Model exposing (ViewMode)
+import Provider
 import Update.Auth as AuthUpdate
 import Update.LedgerData as LedgerData
 import Update.Movements as Movements
@@ -32,10 +34,11 @@ type alias Messages msg =
     , movementType : Accounting.MovementType -> msg
     , relatedToInvoice : Bool -> msg
     , documentNumber : String -> msg
-    , allocationTarget : String -> Bool -> msg
+    , provider : Provider.Selection -> msg
     , submitMovement : msg
     , cancelEdit : msg
     , selectFilter : FilterWindow -> msg
+    , selectPage : Int -> Bool -> msg
     , toggleAccountFilter : String -> msg
     , selectDateDisplay : DateDisplay -> msg
     , selectDisplayCurrency : Accounting.Currency -> msg
@@ -47,6 +50,10 @@ type alias Messages msg =
     , exportInvoicesCsv : msg
     , exportInvoicesXlsx : msg
     , selectViewMode : ViewMode -> msg
+    , selectInvoiceFilter : InvoiceReport.DocumentFilter -> msg
+    , inspectMovement : String -> msg
+    , backFromMovementDetail : msg
+    , toggleMovementDetail : String -> msg
     , deleteMovement : String -> msg
     , editMovement : String -> msg
     , selectLedger : String -> msg
@@ -89,10 +96,11 @@ view messages =
     , onMovementType = messages.movementType
     , onRelatedToInvoice = messages.relatedToInvoice
     , onDocumentNumber = messages.documentNumber
-    , onToggleAllocationTarget = messages.allocationTarget
+    , onProvider = messages.provider
     , onSubmitMovement = messages.submitMovement
     , onCancelEdit = messages.cancelEdit
     , onSelectFilter = messages.selectFilter
+    , onSelectPage = messages.selectPage
     , onToggleAccountFilter = messages.toggleAccountFilter
     , onSelectDateDisplay = messages.selectDateDisplay
     , onSelectDisplayCurrency = messages.selectDisplayCurrency
@@ -104,6 +112,10 @@ view messages =
     , onExportInvoicesCsv = messages.exportInvoicesCsv
     , onExportInvoicesXlsx = messages.exportInvoicesXlsx
     , onSelectViewMode = messages.selectViewMode
+    , onSelectInvoiceFilter = messages.selectInvoiceFilter
+    , onInspectMovement = messages.inspectMovement
+    , onBackFromMovementDetail = messages.backFromMovementDetail
+    , onToggleMovementDetail = messages.toggleMovementDetail
     , onDeleteMovement = messages.deleteMovement
     , onEditMovement = messages.editMovement
     , onSelectLedger = messages.selectLedger

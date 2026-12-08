@@ -4,6 +4,7 @@ import Accounting exposing (FilterWindow, SortField)
 import Api.Dolar exposing (ExchangeRateStatus(..))
 import Auth
 import Browser
+import Browser.Dom
 import Config
 import Export
 import Flags
@@ -12,7 +13,10 @@ import InvoiceReport
 import Json.Decode as Decode
 import Json.Encode as Encode
 import Ledger exposing (LoadState(..))
+import LedgerTotals
 import Model exposing (ColorScheme(..), MigrationState(..), Model)
+import Pagination
+import Provider
 import Task
 import Time
 import Update.Accounts as Accounts
@@ -35,9 +39,11 @@ type Msg
     | UpdateMovementType Accounting.MovementType
     | UpdateRelatedToInvoice Bool
     | UpdateDocumentNumber String
-    | ToggleAllocationTarget String Bool
+    | SelectProvider Provider.Selection
     | OpenAccountTool
     | SelectFilter FilterWindow
+    | SelectPage Int Bool
+    | PageNavigationFocused
     | SelectDateDisplay DateDisplay
     | SelectDisplayCurrency Accounting.Currency
     | ToggleShowInputAmountColumn
@@ -74,6 +80,11 @@ type Msg
     | SkipLocalMigration
     | ToggleColorScheme
     | SelectViewMode Model.ViewMode
+    | SelectInvoiceFilter InvoiceReport.DocumentFilter
+    | InspectMovement String
+    | BackFromMovementDetail
+    | ToggleMovementDetail String
+    | MovementDetailFocused
 
 
 port exportTable : Encode.Value -> Cmd msg
@@ -233,16 +244,33 @@ update msg model =
         UpdateDocumentNumber documentNumber ->
             ( { model | form = Accounting.setDocumentNumber documentNumber model.form }, Cmd.none )
 
-        ToggleAllocationTarget targetId selected ->
-            ( { model | form = Accounting.toggleAllocationTarget targetId selected model.form }, Cmd.none )
+        SelectProvider provider ->
+            let
+                form : Accounting.Form
+                form =
+                    model.form
+            in
+            ( { model | form = { form | provider = provider }, error = "" }, Cmd.none )
 
         OpenAccountTool ->
             ( { model | accountError = "" }, focusAccountTool () )
 
         SelectFilter filterWindow ->
-            ( { model | filterWindow = filterWindow }
+            ( Model.resetPages { model | filterWindow = filterWindow, movementDetailPath = [] }
             , saveFilterWindowSelection (Accounting.filterWindowToString filterWindow)
             )
+
+        SelectPage page fromBottom ->
+            ( Model.updatePagination model.viewMode (always page) { model | movementDetailPath = [] }
+            , if fromBottom then
+                Browser.Dom.focus "page-navigation" |> Task.attempt (always PageNavigationFocused)
+
+              else
+                Cmd.none
+            )
+
+        PageNavigationFocused ->
+            ( model, Cmd.none )
 
         SelectDateDisplay dateDisplay ->
             ( { model | dateDisplay = dateDisplay }, Cmd.none )
@@ -257,7 +285,7 @@ update msg model =
             ( { model | showExchangeRateColumn = not model.showExchangeRateColumn }, Cmd.none )
 
         SelectSort sortField ->
-            ( Sorting.select sortField model, Cmd.none )
+            ( Sorting.select sortField model |> Model.resetPages, Cmd.none )
 
         ExportCsv ->
             ( model, exportVisibleTable Export.Csv model )
@@ -279,9 +307,11 @@ update msg model =
 
         AuthStateChanged value ->
             AuthUpdate.handleState authUpdateConfig (Auth.decodeAuthState value) model
+                |> resetPaginationOnLedgerChange model.currentLedgerId
 
         LedgerLoaded value ->
             LedgerData.handleLedgerLoaded value model
+                |> resetPaginationOnLedgerChange model.currentLedgerId
 
         ExchangeRateLoaded value ->
             handleExchangeRateLoaded value model
@@ -317,7 +347,7 @@ update msg model =
             ( Tuple.first deleteResult, payloadCmd deleteAccount (Tuple.second deleteResult) )
 
         SelectLedger ledgerId ->
-            ( Ledgers.select ledgerId model
+            ( Ledgers.select ledgerId { model | movementDetailPath = [], invoiceFilter = InvoiceReport.PendingDocuments }
             , loadLedgerData (Ledger.encodeLedgerRequest ledgerId)
             )
 
@@ -365,7 +395,7 @@ update msg model =
                     else
                         accountId :: hidden
             in
-            ( { model | hiddenAccountIds = updatedHidden }, Cmd.none )
+            ( Model.resetPages { model | hiddenAccountIds = updatedHidden, movementDetailPath = [] }, Cmd.none )
 
         DeleteMovement movementId ->
             Movements.delete movementsConfig movementId model
@@ -449,7 +479,53 @@ update msg model =
             )
 
         SelectViewMode viewMode ->
-            ( { model | viewMode = viewMode }, Cmd.none )
+            ( { model | viewMode = viewMode, movementDetailPath = [] }, Cmd.none )
+
+        SelectInvoiceFilter filter ->
+            ( Model.updatePagination Model.InvoiceView
+                (always Pagination.initial)
+                { model | invoiceFilter = filter, movementDetailPath = [] }
+            , Cmd.none
+            )
+
+        InspectMovement movementId ->
+            ( { model | movementDetailPath = movementId :: model.movementDetailPath }
+            , focusMovementDetail "movement-allocation-detail"
+            )
+
+        BackFromMovementDetail ->
+            ( { model | movementDetailPath = List.drop 1 model.movementDetailPath }
+            , focusMovementDetail "movement-allocation-detail"
+            )
+
+        ToggleMovementDetail movementId ->
+            let
+                path : List String
+                path =
+                    if (model.movementDetailPath |> List.reverse |> List.head) == Just movementId then
+                        []
+
+                    else
+                        [ movementId ]
+            in
+            ( { model | movementDetailPath = path }, focusMovementDetail ("inspect-" ++ movementId) )
+
+        MovementDetailFocused ->
+            ( model, Cmd.none )
+
+
+resetPaginationOnLedgerChange : String -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
+resetPaginationOnLedgerChange previousId ( model, cmd ) =
+    if previousId == model.currentLedgerId then
+        ( model, cmd )
+
+    else
+        ( { model | cashflowPagination = Pagination.initial, invoicePagination = Pagination.initial, invoiceFilter = InvoiceReport.PendingDocuments }, cmd )
+
+
+focusMovementDetail : String -> Cmd Msg
+focusMovementDetail elementId =
+    Browser.Dom.focus elementId |> Task.attempt (always MovementDetailFocused)
 
 
 type alias ExchangeRatePayload =
@@ -572,10 +648,11 @@ messages =
     , movementType = UpdateMovementType
     , relatedToInvoice = UpdateRelatedToInvoice
     , documentNumber = UpdateDocumentNumber
-    , allocationTarget = ToggleAllocationTarget
+    , provider = SelectProvider
     , submitMovement = AddMovement
     , cancelEdit = CancelEdit
     , selectFilter = SelectFilter
+    , selectPage = SelectPage
     , toggleAccountFilter = ToggleAccountFilter
     , selectDateDisplay = SelectDateDisplay
     , selectDisplayCurrency = SelectDisplayCurrency
@@ -587,6 +664,10 @@ messages =
     , exportInvoicesCsv = ExportInvoicesCsv
     , exportInvoicesXlsx = ExportInvoicesXlsx
     , selectViewMode = SelectViewMode
+    , selectInvoiceFilter = SelectInvoiceFilter
+    , inspectMovement = InspectMovement
+    , backFromMovementDetail = BackFromMovementDetail
+    , toggleMovementDetail = ToggleMovementDetail
     , deleteMovement = DeleteMovement
     , editMovement = EditMovement
     , selectLedger = SelectLedger
@@ -632,27 +713,34 @@ movementsConfig =
 
 exportVisibleTable : Export.Format -> Model -> Cmd Msg
 exportVisibleTable format model =
-    let
-        invoiceRows : List Accounting.Movement
-        invoiceRows =
-            Model.visibleInvoiceMovements model
-
-        relatedCashflows : List Accounting.Movement
-        relatedCashflows =
-            Model.visibleInvoiceRelatedCashflows model
-
-        payable : Accounting.MoneyTotal
-        payable =
-            InvoiceReport.build (Model.activeMovements model.expenses) invoiceRows relatedCashflows
-                |> .summary
-                |> .payable
-    in
-    exportTable (Export.tablePayload format model.dateDisplay model.today (Model.activeAccounts model) (Model.visibleCashflowMovements model) payable)
+    exportTable
+        (Export.tablePayload format
+            model.dateDisplay
+            model.today
+            (Model.activeAccounts model)
+            (Model.visibleCashflowMovements model)
+            (LedgerTotals.build (Model.settlementMovements model))
+        )
 
 
 exportInvoices : Export.Format -> Model -> Cmd Msg
 exportInvoices format model =
-    exportTable (Export.invoiceTablePayload format model.dateDisplay model.today (Model.activeMovements model.expenses) (Model.visibleInvoiceMovements model) (Model.visibleInvoiceRelatedCashflows model))
+    let
+        totals : LedgerTotals.Totals
+        totals =
+            LedgerTotals.build (Model.settlementMovements model)
+
+        invoices : List Accounting.Movement
+        invoices =
+            Model.visibleInvoiceMovements model
+
+        matchingInvoices : List Accounting.Movement
+        matchingInvoices =
+            LedgerTotals.invoiceRowsFor invoices totals
+                |> InvoiceReport.selectRows model.invoiceFilter
+                |> List.map .movement
+    in
+    exportTable (Export.invoiceTablePayload format model.dateDisplay model.today matchingInvoices totals)
 
 
 subscriptions : Model -> Sub Msg

@@ -1,36 +1,40 @@
 module View.InvoiceTable exposing (Config, view)
 
-import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), SortDirection, SortField, currencyToString, descriptionDisplay, summarizeMoney)
-import Html exposing (Html, button, div, input, label, p, section, span, table, tbody, td, text, th, thead, tr)
+import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), currencyToString)
+import Html exposing (Html, button, div, input, label, p, section, span, table, tbody, td, text, tfoot, th, thead, tr)
 import Html.Attributes exposing (attribute, checked, class, classList, for, id, name, type_)
 import Html.Events exposing (onClick)
 import InvoiceAllocation exposing (DocumentStatus(..))
-import InvoiceReport
+import InvoiceReport exposing (DocumentFilter(..))
+import LedgerTotals
+import Pagination
+import Provider
 import Util.Date exposing (DateDisplay(..), formatDate)
 import Util.Format exposing (formatMoney, formatNumber)
+import View.AllocationDetail as AllocationDetail
+import View.Pagination as PageNavigation
 
 
 type alias Config msg =
-    { allMovements : List Movement
-    , invoices : List Movement
-    , relatedCashflows : List Movement
-    , cashflowMovements : List Movement
+    { invoices : List Movement
+    , pagination : PageNavigation.Config msg
+    , totals : LedgerTotals.Totals
     , accounts : List Account
     , filterWindow : FilterWindow
     , hiddenAccountIds : List String
     , dateDisplay : DateDisplay
     , displayCurrency : Currency
-    , sortField : SortField
-    , sortDirection : SortDirection
     , onSelectFilter : FilterWindow -> msg
     , onToggleAccount : String -> msg
     , onSelectDateDisplay : DateDisplay -> msg
     , onSelectDisplayCurrency : Currency -> msg
-    , onSelectSort : SortField -> msg
     , onExportCsv : msg
     , onExportXlsx : msg
     , onDelete : String -> msg
     , onEdit : String -> msg
+    , allocationDetail : AllocationDetail.Config msg
+    , documentFilter : DocumentFilter
+    , onSelectDocumentFilter : DocumentFilter -> msg
     , onSelectMovementsView : msg
     }
 
@@ -65,59 +69,121 @@ view config =
 invoiceTableBody : Config msg -> Html msg
 invoiceTableBody config =
     let
-        hasContent : Bool
-        hasContent =
-            not (List.isEmpty config.invoices) || not (List.isEmpty config.relatedCashflows)
+        rows : List InvoiceReport.DocumentRow
+        rows =
+            LedgerTotals.invoiceRowsFor config.invoices config.totals
+
+        filteredRows : List InvoiceReport.DocumentRow
+        filteredRows =
+            InvoiceReport.selectRows config.documentFilter rows
+
+        ( displayedRows, navigation ) =
+            Pagination.slice config.pagination.state filteredRows
+
+        creditCount : Int
+        creditCount =
+            rows
+                |> List.filter InvoiceReport.hasInvoiceCredit
+                |> List.length
     in
-    if hasContent then
-        let
-            report : InvoiceReport.Report
-            report =
-                InvoiceReport.build config.allMovements config.invoices config.relatedCashflows
-
-            sortedRows : List InvoiceReport.DocumentRow
-            sortedRows =
-                List.sortBy (\document -> document.movement.date) report.rows
-
-            summary : InvoiceReport.Summary
-            summary =
-                report.summary
-        in
-        div []
-            [ div [ class "table-wrap" ]
-                [ table [ class "expense-table invoice-table" ]
-                    [ thead []
-                        [ tr []
-                            [ th [] [ span [] [ text "Vencimiento" ] ]
-                            , th [] [ span [] [ text "Tipo" ] ]
-                            , th [] [ span [] [ text "Cuenta" ] ]
-                            , th [] [ span [] [ text "Número" ] ]
-                            , th [] [ span [] [ text "Descripción" ] ]
-                            , th [] [ span [] [ text "Estado" ] ]
-                            , th [ class "numeric" ] [ span [] [ text "Ingresado" ] ]
-                            , th [ class "numeric" ] [ span [] [ text "Pendiente" ] ]
-                            , th [ class "numeric" ] [ span [] [ text "Total" ] ]
-                            , th [ class "actions-header" ] [ span [] [ text "Editar/Borrar" ] ]
-                            ]
+    div []
+        [ div [ class "segmented-control invoice-document-filter", attribute "role" "group", attribute "aria-label" "Filtrar por estado" ]
+            [ documentFilterOption config PendingDocuments "Pendientes"
+            , documentFilterOption config AllDocuments "Todas"
+            , documentFilterOption config CreditInvoices ("Saldo a favor (" ++ String.fromInt creditCount ++ ")")
+            ]
+        , PageNavigation.controls config.pagination navigation
+        , documentFilterNote config.documentFilter (List.isEmpty displayedRows)
+        , div [ class "table-wrap" ]
+            [ table [ class "expense-table invoice-table" ]
+                [ thead []
+                    [ tr []
+                        [ th [] [ span [] [ text "Vencimiento" ] ]
+                        , th [] [ span [] [ text "Tipo" ] ]
+                        , th [] [ span [] [ text "Cuenta" ] ]
+                        , th [] [ span [] [ text "Número" ] ]
+                        , th [] [ span [] [ text "Proveedor" ] ]
+                        , th [] [ span [] [ text "Estado" ] ]
+                        , th [ class "numeric" ] [ span [] [ text "Ingresado" ] ]
+                        , th [ class "numeric" ] [ span [] [ text "Saldo" ] ]
+                        , th [ class "numeric" ] [ span [] [ text "Total" ] ]
+                        , th [ class "actions-header" ] [ span [] [ text "Acciones" ] ]
                         ]
-                    , tbody []
-                        (List.map (row config.dateDisplay config.displayCurrency config.onEdit config.onDelete) sortedRows
-                            ++ summaryRow "Total facturas" (text "Total facturas") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.facturasTotal) config.displayCurrency
-                            ++ summaryRow "Total notas de crédito" (text "Total notas de crédito") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.creditNotesTotal) config.displayCurrency
-                            ++ summaryRow "Total documentos" (text "Total documentos") "subtotal" Nothing (valueForCurrency config.displayCurrency summary.documentsTotal) config.displayCurrency
-                            ++ summaryRow summary.settlementContributionLabel (text summary.settlementContributionLabel) "subtotal" Nothing (valueForCurrency config.displayCurrency summary.settlementContribution) config.displayCurrency
-                            ++ sharedSummaryRows config summary.payable
-                        )
                     ]
+                , tbody []
+                    (List.concatMap (\document -> AllocationDetail.withRow 10 config.allocationDetail document.movement.id (row config document)) displayedRows
+                        ++ PageNavigation.pageRow 10 config.pagination navigation
+                    )
+                , tfoot [] (historicalSummaryRows config)
                 ]
             ]
+        ]
+
+
+documentFilterNote : DocumentFilter -> Bool -> Html msg
+documentFilterNote filter isEmpty =
+    let
+        note : String
+        note =
+            case ( filter, isEmpty ) of
+                ( PendingDocuments, True ) ->
+                    "No hay pendientes ni saldos a favor en esta selección. Elige Todas para ver los demás documentos."
+
+                ( AllDocuments, True ) ->
+                    "No hay facturas ni notas de crédito en esta selección."
+
+                ( CreditInvoices, True ) ->
+                    "No hay facturas con saldo a favor en esta selección."
+
+                ( PendingDocuments, False ) ->
+                    "Incluye facturas por pagar o con saldo a favor y notas de crédito por aplicar o cobrar."
+
+                ( CreditInvoices, False ) ->
+                    "El saldo a favor se aplica a nuevas facturas del mismo proveedor y en la misma divisa."
+
+                ( AllDocuments, False ) ->
+                    ""
+    in
+    if note == "" then
+        text ""
 
     else
-        p [ class "empty" ] [ text "Todavía no hay facturas para este período." ]
+        p [ class "invoice-credit-filter__note", attribute "role" "status" ] [ text note ]
 
 
-row : DateDisplay -> Currency -> (String -> msg) -> (String -> msg) -> InvoiceReport.DocumentRow -> Html msg
-row dateDisplay displayCurrency onEdit onDelete documentRow =
+documentFilterOption : Config msg -> DocumentFilter -> String -> Html msg
+documentFilterOption config filter labelText =
+    let
+        selected : Bool
+        selected =
+            config.documentFilter == filter
+    in
+    button
+        ([ type_ "button"
+         , classList
+            [ ( "segmented-control__option", True )
+            , ( "segmented-control__option--active", selected )
+            ]
+         , attribute "aria-pressed"
+            (if selected then
+                "true"
+
+             else
+                "false"
+            )
+         ]
+            ++ (if selected then
+                    []
+
+                else
+                    [ onClick (config.onSelectDocumentFilter filter) ]
+               )
+        )
+        [ text labelText ]
+
+
+row : Config msg -> InvoiceReport.DocumentRow -> Html msg
+row config documentRow =
     let
         movement : Movement
         movement =
@@ -147,42 +213,44 @@ row dateDisplay displayCurrency onEdit onDelete documentRow =
                 _ ->
                     ""
     in
-    tr []
-        [ td [ attribute "data-label" "Vencimiento" ] [ text (formatDate dateDisplay movement.date) ]
+    tr [ classList [ ( "has-allocation-detail", AllocationDetail.isExpanded config.allocationDetail movement.id ) ] ]
+        [ td [ attribute "data-label" "Vencimiento" ] [ text (formatDate config.dateDisplay movement.date) ]
         , td [ attribute "data-label" "Tipo" ] [ text typeLabel ]
         , td [ attribute "data-label" "Cuenta" ] [ text movement.accountName ]
         , td [ attribute "data-label" "Número" ] [ text (movement.documentNumber |> Maybe.withDefault "-") ]
-        , td [ attribute "data-label" "Descripción" ] [ text (descriptionDisplay movement) ]
+        , td [ attribute "data-label" "Proveedor" ] [ text (Provider.display movement.provider) ]
         , td [ attribute "data-label" "Estado" ]
             [ span
                 [ classList
                     [ ( "invoice-status", True )
-                    , ( statusClass documentRow.settlement.status, True )
+                    , ( statusClass documentRow.settlement.status, not (InvoiceReport.hasInvoiceCredit documentRow) )
+                    , ( "invoice-balance--credit", InvoiceReport.hasInvoiceCredit documentRow )
                     ]
                 ]
-                [ text documentRow.statusLabel ]
+                [ text (AllocationDetail.statusLabel documentRow) ]
             ]
         , td [ attribute "data-label" "Ingresado", class "numeric" ] [ text (formatMoney movement.inputCurrency displayAmount) ]
         , td
-            [ attribute "data-label" "Pendiente"
+            [ attribute "data-label" "Saldo"
             , classList
                 [ ( "numeric", True )
-                , ( "is-negative", documentRow.settlement.remainingDue < 0 )
+                , ( "invoice-balance--credit", InvoiceReport.hasInvoiceCredit documentRow )
                 ]
             ]
-            [ text (formatMoney documentRow.settlement.currency documentRow.settlement.remainingDue) ]
-        , td [ attribute "data-label" "Total", class "numeric" ] [ text (formatNumber (valueForCurrency displayCurrency movement)) ]
+            [ text (AllocationDetail.balanceLabel documentRow) ]
+        , td [ attribute "data-label" "Total", class "numeric" ] [ text (formatNumber (valueForCurrency config.displayCurrency movement)) ]
         , td [ class "action-cell", attribute "data-label" "" ]
-            [ button
+            [ AllocationDetail.inspectButton config.allocationDetail movement.id "Ver detalle"
+            , button
                 [ type_ "button"
                 , class "edit-button"
-                , onClick (onEdit movement.id)
+                , onClick (config.onEdit movement.id)
                 ]
                 [ text "✎" ]
             , button
                 [ type_ "button"
                 , class "delete-button"
-                , onClick (onDelete movement.id)
+                , onClick (config.onDelete movement.id)
                 ]
                 [ text "×" ]
             ]
@@ -233,9 +301,9 @@ formatTotal value currency =
         prefix ++ number
 
 
-summaryRow : String -> Html msg -> String -> Maybe msg -> Float -> Currency -> List (Html msg)
-summaryRow dataLabel labelContent rowClass onSelect value displayCurrency =
-    [ tr
+summaryRow : String -> String -> Maybe msg -> Float -> Currency -> Html msg
+summaryRow labelText rowClass onSelect value displayCurrency =
+    tr
         (class rowClass
             :: (case onSelect of
                     Just msg ->
@@ -245,7 +313,7 @@ summaryRow dataLabel labelContent rowClass onSelect value displayCurrency =
                         []
                )
         )
-        [ td [ attribute "colspan" "8", attribute "data-label" dataLabel ] [ labelContent ]
+        [ td [ attribute "colspan" "8", attribute "data-label" labelText ] [ text labelText ]
         , td
             [ attribute "data-label" "Total"
             , classList
@@ -256,49 +324,29 @@ summaryRow dataLabel labelContent rowClass onSelect value displayCurrency =
             [ text (formatTotal value displayCurrency) ]
         , td [] []
         ]
-    ]
 
 
-sharedSummaryRows : Config msg -> MoneyTotal -> List (Html msg)
-sharedSummaryRows config payable =
+historicalSummaryRows : Config msg -> List (Html msg)
+historicalSummaryRows config =
     let
-        cashOnHand : MoneyTotal
-        cashOnHand =
-            summarizeMoney config.cashflowMovements
+        summary : InvoiceReport.Summary
+        summary =
+            config.totals.invoiceReport.summary
 
-        total : MoneyTotal
-        total =
-            { ars = cashOnHand.ars + payable.ars
-            , usd = cashOnHand.usd + payable.usd
-            }
+        amountRow : String -> String -> Maybe msg -> MoneyTotal -> Html msg
+        amountRow labelText rowClass onSelect total =
+            summaryRow labelText rowClass onSelect (valueForCurrency config.displayCurrency total) config.displayCurrency
     in
-    summaryRow
-        "Saldo pendiente (facturas)"
-        (text "Saldo pendiente (facturas)")
-        "summary-divider subtotal"
-        Nothing
-        (valueForCurrency config.displayCurrency payable)
-        config.displayCurrency
-        ++ summaryRow
-            "Saldo de caja (movimientos)"
-            (text "Saldo de caja (movimientos)")
-            "subtotal clickable-summary-row"
-            (Just config.onSelectMovementsView)
-            (valueForCurrency config.displayCurrency cashOnHand)
-            config.displayCurrency
-        ++ [ tr [ class "grand-total" ]
-                [ td [ attribute "colspan" "8", attribute "data-label" "Posición neta" ] [ text "Posición neta" ]
-                , td
-                    [ attribute "data-label" "Posición neta"
-                    , classList
-                        [ ( "numeric", True )
-                        , ( "is-negative", valueForCurrency config.displayCurrency total < 0 )
-                        ]
-                    ]
-                    [ text (formatTotal (valueForCurrency config.displayCurrency total) config.displayCurrency) ]
-                , td [] []
-                ]
-           ]
+    [ tr [ class "historical-summary-heading" ]
+        [ th [ attribute "colspan" "10" ] [ text LedgerTotals.heading ] ]
+    , amountRow "Total facturas" "subtotal" Nothing summary.facturasTotal
+    , amountRow "Total notas de crédito" "subtotal" Nothing summary.creditNotesTotal
+    , amountRow "Total documentos" "subtotal" Nothing summary.documentsTotal
+    , amountRow summary.settlementContributionLabel "subtotal" Nothing summary.settlementContribution
+    , amountRow "Saldo pendiente (facturas)" "summary-divider subtotal" Nothing summary.payable
+    , amountRow "Saldo de caja (movimientos)" "subtotal clickable-summary-row" (Just config.onSelectMovementsView) config.totals.cashOnHand
+    , amountRow "Posición neta" "grand-total" Nothing config.totals.netPosition
+    ]
 
 
 filterControls : Config msg -> Html msg

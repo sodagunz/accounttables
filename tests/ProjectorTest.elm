@@ -30,6 +30,7 @@ suite =
                             , date = "2026-06-16"
                             , relatedToInvoice = False
                             , documentNumber = Nothing
+                            , provider = Nothing
                             , allocationIntent = Nothing
                             }
                         , MovementCreatedEvent 1
@@ -46,6 +47,7 @@ suite =
                             , date = "2026-06-15"
                             , relatedToInvoice = False
                             , documentNumber = Nothing
+                            , provider = Nothing
                             , allocationIntent = Nothing
                             }
                         ]
@@ -85,6 +87,7 @@ suite =
                             , date = "2026-07-01"
                             , relatedToInvoice = False
                             , documentNumber = Just "F001-123"
+                            , provider = Nothing
                             , allocationIntent = Nothing
                             }
                         ]

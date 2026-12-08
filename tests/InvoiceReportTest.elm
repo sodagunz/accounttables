@@ -167,6 +167,58 @@ suite =
                     , \_ -> Expect.within (Expect.Absolute 0.0001) -60 report.summary.payable.usd
                     ]
                     ()
+        , test "reports capped provider refunds without allocation intents" <|
+            \_ ->
+                let
+                    note : Movement
+                    note =
+                        withProvider (movement "note" SupplierCreditNoteMovement "supplier" USD 100 1000 "2026-05-15" Nothing)
+
+                    refund : Movement
+                    refund =
+                        { baseRefund | relatedToInvoice = True }
+
+                    baseRefund : Movement
+                    baseRefund =
+                        withProvider (movement "refund" IncomeMovement "bank" USD 125 1000 "2026-05-20" Nothing)
+
+                    report : InvoiceReport.Report
+                    report =
+                        InvoiceReport.build [ note, refund ] [ note ] [ refund ]
+                in
+                Expect.all
+                    [ \_ -> Expect.equal True report.summary.usesAllocation
+                    , \_ -> Expect.equal [ "Reembolsada" ] (List.map .statusLabel report.rows)
+                    , \_ -> Expect.within (Expect.Absolute 0.0001) 0 report.summary.payable.usd
+                    ]
+                    ()
+        , test "uses allocation summary for provider documents or related cashflows without a matching counterpart" <|
+            \_ ->
+                let
+                    invoice : Movement
+                    invoice =
+                        movement "invoice" SupplierInvoiceMovement "supplier" USD 100 1000 "2026-05-15" Nothing
+
+                    payment : Movement
+                    payment =
+                        withProvider (movement "payment" ExpenseMovement "bank" USD 125 1000 "2026-05-20" Nothing)
+
+                    relatedPayment : Movement
+                    relatedPayment =
+                        { payment | relatedToInvoice = True }
+
+                    summaries : List InvoiceReport.Summary
+                    summaries =
+                        [ (InvoiceReport.build [ withProvider invoice ] [ withProvider invoice ] []).summary
+                        , (InvoiceReport.build [ invoice, relatedPayment ] [ invoice ] [ relatedPayment ]).summary
+                        , (InvoiceReport.build [ invoice, payment ] [ invoice ] []).summary
+                        ]
+                in
+                Expect.all
+                    [ \actual -> Expect.equal [ True, True, False ] (List.map .usesAllocation actual)
+                    , \actual -> Expect.equal [ -100, -100, -100 ] (List.map (\summary -> summary.payable.usd) actual)
+                    ]
+                    summaries
         , test "labels credit notes as refunded when refund income allocations exist" <|
             \_ ->
                 let
@@ -193,6 +245,11 @@ suite =
                     _ ->
                         Expect.fail "Expected one credit note report row"
         ]
+
+
+withProvider : Movement -> Movement
+withProvider base =
+    { base | provider = Just { id = "provider", name = "Supplier" } }
 
 
 detailConfig : List Movement -> List String -> AllocationDetail.Config String
@@ -245,5 +302,6 @@ movement id movementType accountId currency amount exchangeRate date allocationI
             _ ->
                 False
     , documentNumber = Nothing
+    , provider = Nothing
     , allocationIntent = allocationIntent
     }

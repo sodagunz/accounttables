@@ -8,6 +8,7 @@ import Html.Events exposing (onClick, onInput)
 import InvoiceReport
 import Ledger
 import Model exposing (ColorScheme(..), MigrationState(..), Model, StorageMode(..), ViewMode(..))
+import Provider
 import Util.Date exposing (DateDisplay)
 import View.AllocationDetail as AllocationDetail
 import View.AuthStatus as AuthStatus
@@ -32,7 +33,7 @@ type alias Config msg =
     , onMovementType : Accounting.MovementType -> msg
     , onRelatedToInvoice : Bool -> msg
     , onDocumentNumber : String -> msg
-    , onToggleAllocationTarget : String -> Bool -> msg
+    , onProvider : Provider.Selection -> msg
     , onSubmitMovement : msg
     , onCancelEdit : msg
     , onSelectFilter : FilterWindow -> msg
@@ -89,9 +90,13 @@ view config model =
                 DarkScheme ->
                     True
 
+        settlementMovements : List Movement
+        settlementMovements =
+            Model.settlementMovements model
+
         allocationDetail : AllocationDetail.Config msg
         allocationDetail =
-            { movements = Model.activeMovements model.expenses
+            { movements = settlementMovements
             , path = model.movementDetailPath
             , dateDisplay = model.dateDisplay
             , onInspect = config.onInspectMovement
@@ -108,7 +113,7 @@ view config model =
                     [ MovementForm.view
                         { form = model.form
                         , accounts = Model.activeAccounts model
-                        , movements = Model.activeMovements model.expenses
+                        , movements = settlementMovements
                         , exchangeRate = model.exchangeRate
                         , exchangeRateStatus = model.exchangeRateStatus
                         , zone = model.zone
@@ -122,7 +127,9 @@ view config model =
                         , onMovementType = config.onMovementType
                         , onRelatedToInvoice = config.onRelatedToInvoice
                         , onDocumentNumber = config.onDocumentNumber
-                        , onToggleAllocationTarget = config.onToggleAllocationTarget
+                        , providers = Model.availableProviders model
+                        , inheritedProvider = Model.suggestedProviderForEdit model
+                        , onProvider = config.onProvider
                         , onSubmit = config.onSubmitMovement
                         , onCancel = config.onCancelEdit
                         }
@@ -147,11 +154,9 @@ view config model =
                                 relatedCashflows =
                                     Model.visibleInvoiceRelatedCashflows model
 
-                                payable : Accounting.MoneyTotal
-                                payable =
-                                    InvoiceReport.build (Model.activeMovements model.expenses) invoiceRows relatedCashflows
-                                        |> .summary
-                                        |> .payable
+                                report : InvoiceReport.Report
+                                report =
+                                    InvoiceReport.build settlementMovements invoiceRows relatedCashflows
                             in
                             MovementTable.view
                                 { expenses = rows
@@ -162,7 +167,8 @@ view config model =
                                 , displayCurrency = model.displayCurrency
                                 , showInputAmountColumn = model.showInputAmountColumn
                                 , showExchangeRateColumn = model.showExchangeRateColumn
-                                , payable = payable
+                                , payable = report.summary.payable
+                                , allocations = report.allocations
                                 , sortField = model.sortField
                                 , sortDirection = model.sortDirection
                                 , onSelectFilter = config.onSelectFilter
@@ -191,7 +197,7 @@ view config model =
                                     Model.visibleInvoiceRelatedCashflows model
                             in
                             InvoiceTable.view
-                                { allMovements = Model.activeMovements model.expenses
+                                { allMovements = settlementMovements
                                 , invoices = invoiceRows
                                 , relatedCashflows = relatedCashflows
                                 , cashflowMovements = Model.visibleCashflowMovements model

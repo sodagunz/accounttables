@@ -41,6 +41,7 @@ module Accounting exposing
     )
 
 import Allocation exposing (AllocationIntent, AllocationStrategy(..), TargetSelectionSource(..))
+import Provider exposing (Provider, Selection(..))
 import Util.Date as Date
 
 
@@ -98,6 +99,7 @@ type alias Movement =
     , deletedAt : Maybe String
     , relatedToInvoice : Bool
     , documentNumber : Maybe String
+    , provider : Maybe Provider
     , allocationIntent : Maybe AllocationIntent
     }
 
@@ -119,6 +121,7 @@ type alias Form =
     , editingId : Maybe String
     , relatedToInvoice : Bool
     , documentNumber : String
+    , provider : Selection
     , allocationIntent : Maybe AllocationIntent
     }
 
@@ -140,6 +143,7 @@ emptyForm =
     , editingId = Nothing
     , relatedToInvoice = False
     , documentNumber = ""
+    , provider = Unselected
     , allocationIntent = Nothing
     }
 
@@ -250,8 +254,9 @@ movementToForm movement =
     , date = movement.date
     , movementType = movement.movementType
     , editingId = Just movement.id
-    , relatedToInvoice = movement.relatedToInvoice
+    , relatedToInvoice = movement.relatedToInvoice || (isCashflowMovement movement && movement.allocationIntent /= Nothing)
     , documentNumber = movement.documentNumber |> Maybe.withDefault ""
+    , provider = movement.provider |> Maybe.map Existing |> Maybe.withDefault Unselected
     , allocationIntent = movement.allocationIntent
     }
 
@@ -330,7 +335,7 @@ buildMovement exchangeRate id accounts form =
                             { id = id
                             , movementType = form.movementType
                             , description =
-                                if description == "" then
+                                if isInvoiceType || description == "" then
                                     Nothing
 
                                 else
@@ -351,6 +356,7 @@ buildMovement exchangeRate id accounts form =
                                 else
                                     form.relatedToInvoice
                             , documentNumber = resolvedDocumentNumber
+                            , provider = Nothing
                             , allocationIntent = resolvedAllocationIntent
                             }
 

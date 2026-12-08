@@ -1,11 +1,12 @@
 module View.InvoiceTable exposing (Config, view)
 
-import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), SortDirection, SortField, currencyToString, descriptionDisplay, summarizeMoney)
+import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), SortDirection, SortField, currencyToString, summarizeMoney)
 import Html exposing (Html, button, div, input, label, p, section, span, table, tbody, td, text, th, thead, tr)
 import Html.Attributes exposing (attribute, checked, class, classList, for, id, name, type_)
 import Html.Events exposing (onClick)
 import InvoiceAllocation exposing (DocumentStatus(..))
 import InvoiceReport
+import Provider
 import Util.Date exposing (DateDisplay(..), formatDate)
 import Util.Format exposing (formatMoney, formatNumber)
 import View.AllocationDetail as AllocationDetail
@@ -107,7 +108,7 @@ invoiceTableBody config =
                             "No hay facturas con saldo a favor en esta selección."
 
                          else
-                            "El saldo a favor no se aplica automáticamente a otras facturas."
+                            "El saldo a favor se aplica a nuevas facturas del mismo proveedor y en la misma divisa."
                         )
                     ]
 
@@ -121,7 +122,7 @@ invoiceTableBody config =
                             , th [] [ span [] [ text "Tipo" ] ]
                             , th [] [ span [] [ text "Cuenta" ] ]
                             , th [] [ span [] [ text "Número" ] ]
-                            , th [] [ span [] [ text "Descripción" ] ]
+                            , th [] [ span [] [ text "Proveedor" ] ]
                             , th [] [ span [] [ text "Estado" ] ]
                             , th [ class "numeric" ] [ span [] [ text "Ingresado" ] ]
                             , th [ class "numeric" ] [ span [] [ text "Saldo" ] ]
@@ -217,7 +218,7 @@ row config documentRow =
         , td [ attribute "data-label" "Tipo" ] [ text typeLabel ]
         , td [ attribute "data-label" "Cuenta" ] [ text movement.accountName ]
         , td [ attribute "data-label" "Número" ] [ text (movement.documentNumber |> Maybe.withDefault "-") ]
-        , td [ attribute "data-label" "Descripción" ] [ text (descriptionDisplay movement) ]
+        , td [ attribute "data-label" "Proveedor" ] [ text (Provider.display movement.provider) ]
         , td [ attribute "data-label" "Estado" ]
             [ span
                 [ classList

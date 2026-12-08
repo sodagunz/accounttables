@@ -7,12 +7,16 @@ module Model exposing
     , activeAccounts
     , activeAccountsFromList
     , activeMovements
+    , availableProviders
     , colorSchemeFromString
     , colorSchemeToString
     , ensureSelectedAccount
+    , inheritedProviderForEdit
     , initial
     , ledgerNameFor
     , selectedLedgerId
+    , settlementMovements
+    , suggestedProviderForEdit
     , visibleCashflowMovements
     , visibleInvoiceMovements
     , visibleInvoiceRelatedCashflows
@@ -21,8 +25,10 @@ module Model exposing
 import Accounting exposing (Account, Currency(..), FilterWindow(..), Form, Movement, SortDirection(..), SortField(..), isCashflowMovement, isInvoiceMovement, isInvoiceRelatedCashflow)
 import Api.Dolar exposing (ExchangeRateStatus(..))
 import Auth exposing (AuthState(..))
+import Dict
 import Events exposing (Event)
 import Ledger exposing (LoadState(..))
+import Provider exposing (Provider)
 import Time
 import Util.Date exposing (DateDisplay(..))
 
@@ -161,6 +167,7 @@ visibleInvoiceMovements : Model -> List Movement
 visibleInvoiceMovements model =
     visibleMovements model
         |> List.filter isInvoiceMovement
+        |> withInheritedProviders model
 
 
 visibleInvoiceRelatedCashflows : Model -> List Movement
@@ -172,6 +179,175 @@ visibleInvoiceRelatedCashflows model =
 defaultAccounts : List Account
 defaultAccounts =
     []
+
+
+availableProviders : Model -> List Provider
+availableProviders model =
+    List.filterMap Events.providerFor model.events
+        ++ List.filterMap .provider model.expenses
+        |> List.map (\provider -> ( provider.id, provider ))
+        |> Dict.fromList
+        |> Dict.values
+        |> List.sortBy (String.toLower << .name)
+
+
+firstProvider : Model -> Maybe Provider
+firstProvider model =
+    let
+        ( saved, pending ) =
+            List.partition (\event -> Events.eventSequence event > 0) model.events
+
+        firstRecorded : Maybe Provider
+        firstRecorded =
+            -- Pending events have sequence 0 and are prepended until storage assigns a sequence.
+            (List.sortBy Events.eventSequence saved ++ List.reverse pending)
+                |> List.filterMap Events.providerFor
+                |> List.head
+    in
+    case firstRecorded of
+        Just _ ->
+            firstRecorded
+
+        Nothing ->
+            List.sortBy .date model.expenses |> List.filterMap .provider |> List.head
+
+
+withInheritedProviders : Model -> List Movement -> List Movement
+withInheritedProviders model movements =
+    case firstProvider model of
+        Nothing ->
+            movements
+
+        Just provider ->
+            List.map
+                (\movement ->
+                    if isInvoiceMovement movement && movement.provider == Nothing then
+                        { movement | provider = Just provider }
+
+                    else
+                        movement
+                )
+                movements
+
+
+settlementMovements : Model -> List Movement
+settlementMovements model =
+    let
+        movements : List Movement
+        movements =
+            activeMovements model.expenses |> withInheritedProviders model
+
+        documents : List Movement
+        documents =
+            List.filter isInvoiceMovement movements
+
+        documentsById : Dict.Dict String Movement
+        documentsById =
+            Dict.fromList (List.map (\document -> ( document.id, document )) documents)
+
+        soleProvider : Maybe Provider
+        soleProvider =
+            case availableProviders model of
+                [ provider ] ->
+                    Just provider
+
+                _ ->
+                    Nothing
+    in
+    List.map (inferLegacyProvider soleProvider documents documentsById) movements
+
+
+inferLegacyProvider : Maybe Provider -> List Movement -> Dict.Dict String Movement -> Movement -> Movement
+inferLegacyProvider soleProvider documents documentsById movement =
+    if isCashflowMovement movement && movement.provider == Nothing && (movement.relatedToInvoice || movement.allocationIntent /= Nothing) then
+        let
+            inferred : Maybe Provider
+            inferred =
+                case soleProvider of
+                    Just provider ->
+                        Just provider
+
+                    Nothing ->
+                        let
+                            targetType : Accounting.MovementType
+                            targetType =
+                                if movement.movementType == Accounting.ExpenseMovement then
+                                    Accounting.SupplierInvoiceMovement
+
+                                else
+                                    Accounting.SupplierCreditNoteMovement
+
+                            linkedIds : List String
+                            linkedIds =
+                                Maybe.map .targetIds movement.allocationIntent |> Maybe.withDefault []
+                        in
+                        if List.isEmpty linkedIds then
+                            documents
+                                |> List.filter (\document -> document.accountId == movement.accountId && document.movementType == targetType)
+                                |> unambiguousProvider
+
+                        else
+                            let
+                                linked : List Movement
+                                linked =
+                                    linkedIds |> List.filterMap (\targetId -> Dict.get targetId documentsById)
+                            in
+                            if List.length linked == List.length linkedIds && List.all (\document -> document.movementType == targetType) linked then
+                                unambiguousProvider linked
+
+                            else
+                                Nothing
+        in
+        case inferred of
+            Just provider ->
+                { movement | provider = Just provider, relatedToInvoice = True }
+
+            Nothing ->
+                movement
+
+    else
+        movement
+
+
+unambiguousProvider : List Movement -> Maybe Provider
+unambiguousProvider documents =
+    case List.head documents |> Maybe.andThen .provider of
+        Just provider ->
+            if List.all (\document -> Maybe.map .id document.provider == Just provider.id) documents then
+                Just provider
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+suggestedProviderForEdit : Model -> Maybe Provider
+suggestedProviderForEdit model =
+    case model.form.editingId of
+        Just movementId ->
+            settlementMovements model
+                |> List.filter (\movement -> movement.id == movementId)
+                |> List.head
+                |> Maybe.andThen .provider
+
+        Nothing ->
+            Nothing
+
+
+inheritedProviderForEdit : Model -> Maybe Provider
+inheritedProviderForEdit model =
+    case model.form.editingId of
+        Just movementId ->
+            if List.any (\movement -> movement.id == movementId && isInvoiceMovement movement && movement.provider == Nothing) model.expenses then
+                firstProvider model
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
 
 
 activeAccounts : Model -> List Account

@@ -12,6 +12,7 @@ import Events
 import Json.Encode as Encode
 import Ledger
 import Model exposing (ViewMode)
+import Provider
 import Update.Auth as AuthUpdate
 import Update.LedgerData as LedgerData
 import Update.Movements as Movements
@@ -32,7 +33,7 @@ type alias Messages msg =
     , movementType : Accounting.MovementType -> msg
     , relatedToInvoice : Bool -> msg
     , documentNumber : String -> msg
-    , allocationTarget : String -> Bool -> msg
+    , provider : Provider.Selection -> msg
     , submitMovement : msg
     , cancelEdit : msg
     , selectFilter : FilterWindow -> msg
@@ -93,7 +94,7 @@ view messages =
     , onMovementType = messages.movementType
     , onRelatedToInvoice = messages.relatedToInvoice
     , onDocumentNumber = messages.documentNumber
-    , onToggleAllocationTarget = messages.allocationTarget
+    , onProvider = messages.provider
     , onSubmitMovement = messages.submitMovement
     , onCancelEdit = messages.cancelEdit
     , onSelectFilter = messages.selectFilter

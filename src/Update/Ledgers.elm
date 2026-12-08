@@ -1,5 +1,6 @@
 module Update.Ledgers exposing (inviteGuest, removeGuest, rename, select)
 
+import Accounting
 import Json.Encode as Encode
 import Ledger
 import Model exposing (Model, StorageMode(..), ledgerNameFor, selectedLedgerId)
@@ -11,8 +12,10 @@ select ledgerId model =
         | currentLedgerId = ledgerId
         , ledgerName = ledgerNameFor ledgerId model.ledgers
         , ledgerLoadState = Ledger.Loading
+        , events = []
         , expenses = []
         , accounts = []
+        , form = Accounting.emptyForm
         , error = ""
         , accountError = ""
         , ledgerError = ""

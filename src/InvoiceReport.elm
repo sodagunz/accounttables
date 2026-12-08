@@ -48,7 +48,7 @@ build allMovements displayedDocuments displayedRelatedCashflows =
 
         usesAllocation : Bool
         usesAllocation =
-            List.any hasAllocationIntent allMovements
+            List.any usesDocumentAllocation allMovements
     in
     { rows = rows
     , allocations = allocations
@@ -56,9 +56,27 @@ build allMovements displayedDocuments displayedRelatedCashflows =
     }
 
 
-hasAllocationIntent : Movement -> Bool
-hasAllocationIntent movement =
-    movement.allocationIntent /= Nothing
+usesDocumentAllocation : Movement -> Bool
+usesDocumentAllocation movement =
+    movement.allocationIntent
+        /= Nothing
+        || (movement.deletedAt == Nothing && movement.provider /= Nothing && isProviderSettlementMovement movement)
+
+
+isProviderSettlementMovement : Movement -> Bool
+isProviderSettlementMovement movement =
+    case movement.movementType of
+        SupplierInvoiceMovement ->
+            True
+
+        SupplierCreditNoteMovement ->
+            True
+
+        ExpenseMovement ->
+            movement.relatedToInvoice
+
+        IncomeMovement ->
+            movement.relatedToInvoice
 
 
 documentRow : List Allocation -> Movement -> DocumentRow

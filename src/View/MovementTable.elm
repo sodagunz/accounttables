@@ -1,9 +1,13 @@
 module View.MovementTable exposing (Config, view)
 
 import Accounting exposing (Account, Currency(..), FilterWindow(..), MoneyTotal, Movement, MovementType(..), SortDirection(..), SortField(..), currencyToString, descriptionDisplay, isInvoiceRelatedCashflow, movementsFor, summarizeMoney)
+import Dict exposing (Dict)
 import Html exposing (Html, button, div, input, label, p, section, span, table, tbody, td, text, th, thead, tr)
 import Html.Attributes exposing (attribute, checked, class, classList, for, id, name, type_)
 import Html.Events exposing (onClick)
+import InvoiceAllocation exposing (Allocation)
+import Provider
+import Set exposing (Set)
 import Util.Date exposing (DateDisplay(..), formatDate)
 import Util.Format exposing (formatMoney, formatNumber)
 import View.AllocationDetail as AllocationDetail
@@ -33,6 +37,7 @@ type alias Config msg =
     , onDelete : String -> msg
     , onEdit : String -> msg
     , allocationDetail : AllocationDetail.Config msg
+    , allocations : List Allocation
     , onSelectInvoiceView : msg
     }
 
@@ -79,6 +84,33 @@ expenseTableBody config =
             columns : Int
             columns =
                 5 + List.length (List.filter identity [ config.showInputAmountColumn, config.showExchangeRateColumn ])
+
+            movementsById : Dict String Movement
+            movementsById =
+                config.allocationDetail.movements
+                    |> List.map (\movement -> ( movement.id, movement ))
+                    |> Dict.fromList
+
+            targetsBySource : Dict String (Set String)
+            targetsBySource =
+                List.foldl addAllocationTarget Dict.empty config.allocations
+
+            viewRow : Movement -> List (Html msg)
+            viewRow movement =
+                let
+                    source : Movement
+                    source =
+                        Dict.get movement.id movementsById |> Maybe.withDefault movement
+
+                    targets : List Movement
+                    targets =
+                        Dict.get movement.id targetsBySource
+                            |> Maybe.withDefault Set.empty
+                            |> Set.toList
+                            |> List.filterMap (\targetId -> Dict.get targetId movementsById)
+                            |> List.sortBy (\target -> ( target.date, target.id ))
+                in
+                AllocationDetail.withRow columns config.allocationDetail movement.id (movementRow config targets source)
         in
         div []
             [ div [ class "table-wrap" ]
@@ -122,7 +154,7 @@ expenseTableBody config =
                             )
                         ]
                     , tbody []
-                        (List.concatMap (\movement -> AllocationDetail.withRow columns config.allocationDetail movement.id (movementRow config movement)) config.expenses
+                        (List.concatMap viewRow config.expenses
                             ++ subtotalRows config visibleAccounts
                         )
                     ]
@@ -276,8 +308,14 @@ exportControls config =
         ]
 
 
-movementRow : Config msg -> Movement -> Html msg
-movementRow config movement =
+addAllocationTarget : Allocation -> Dict String (Set String) -> Dict String (Set String)
+addAllocationTarget allocation =
+    Dict.update allocation.sourceMovementId
+        (\targets -> Just (Set.insert allocation.targetMovementId (Maybe.withDefault Set.empty targets)))
+
+
+movementRow : Config msg -> List Movement -> Movement -> Html msg
+movementRow config targets movement =
     let
         totalValue : Float
         totalValue =
@@ -295,20 +333,23 @@ movementRow config movement =
         ([ td [ attribute "data-label" "Fecha" ] [ text (formatDate config.dateDisplay movement.date) ]
          , td [ attribute "data-label" "Cuenta" ] [ text movement.accountName ]
          , td [ attribute "data-label" "Descripción" ]
-            [ span [] [ text (descriptionDisplay movement) ]
-            , if hasInvoiceLink then
-                span [ class "invoice-badge" ]
-                    [ text
-                        (if movement.movementType == IncomeMovement then
-                            "Relacionado con nota de crédito"
+            [ if hasInvoiceLink then
+                div [ class "payment-applications" ]
+                    [ span [] [ text (Provider.display movement.provider) ]
+                    , span [ class "invoice-badge" ]
+                        [ text
+                            (if movement.movementType == IncomeMovement then
+                                "Relacionado con nota de crédito"
 
-                         else
-                            "Relacionado con factura"
-                        )
+                             else
+                                "Relacionado con factura"
+                            )
+                        ]
+                    , p [ class "payment-applications__targets" ] [ text (applicationSummary config.dateDisplay movement.movementType targets) ]
                     ]
 
               else
-                text ""
+                text (descriptionDisplay movement)
             ]
          ]
             ++ (if config.showInputAmountColumn then
@@ -378,6 +419,41 @@ movementRow config movement =
                     ]
                ]
         )
+
+
+applicationSummary : DateDisplay -> MovementType -> List Movement -> String
+applicationSummary dateDisplay movementType targets =
+    case targets of
+        [] ->
+            "Sin aplicar"
+
+        _ ->
+            let
+                label : String
+                label =
+                    if movementType == IncomeMovement then
+                        "Notas de crédito: "
+
+                    else
+                        "Facturas: "
+
+                documentLabel : Movement -> String
+                documentLabel document =
+                    document.documentNumber
+                        |> Maybe.withDefault ("Sin número (" ++ formatDate dateDisplay document.date ++ ")")
+
+                remaining : Int
+                remaining =
+                    List.length targets - 2
+            in
+            label
+                ++ String.join ", " (List.map documentLabel (List.take 2 targets))
+                ++ (if remaining > 0 then
+                        " +" ++ String.fromInt remaining
+
+                    else
+                        ""
+                   )
 
 
 valueForCurrency : Currency -> { a | ars : Float, usd : Float } -> Float

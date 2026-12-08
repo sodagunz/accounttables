@@ -1235,6 +1235,13 @@ th:first-child {
     background: var(--success-surface);
 }
 
+.payment-applications__targets {
+    margin: 4px 0 0;
+    color: var(--body-muted);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+
 .invoice-badge {
     display: inline-block;
     margin-inline-start: 6px;

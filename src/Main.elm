@@ -14,6 +14,7 @@ import Json.Decode as Decode
 import Json.Encode as Encode
 import Ledger exposing (LoadState(..))
 import Model exposing (ColorScheme(..), MigrationState(..), Model)
+import Provider
 import Task
 import Time
 import Update.Accounts as Accounts
@@ -36,7 +37,7 @@ type Msg
     | UpdateMovementType Accounting.MovementType
     | UpdateRelatedToInvoice Bool
     | UpdateDocumentNumber String
-    | ToggleAllocationTarget String Bool
+    | SelectProvider Provider.Selection
     | OpenAccountTool
     | SelectFilter FilterWindow
     | SelectDateDisplay DateDisplay
@@ -239,8 +240,13 @@ update msg model =
         UpdateDocumentNumber documentNumber ->
             ( { model | form = Accounting.setDocumentNumber documentNumber model.form }, Cmd.none )
 
-        ToggleAllocationTarget targetId selected ->
-            ( { model | form = Accounting.toggleAllocationTarget targetId selected model.form }, Cmd.none )
+        SelectProvider provider ->
+            let
+                form : Accounting.Form
+                form =
+                    model.form
+            in
+            ( { model | form = { form | provider = provider }, error = "" }, Cmd.none )
 
         OpenAccountTool ->
             ( { model | accountError = "" }, focusAccountTool () )
@@ -611,7 +617,7 @@ messages =
     , movementType = UpdateMovementType
     , relatedToInvoice = UpdateRelatedToInvoice
     , documentNumber = UpdateDocumentNumber
-    , allocationTarget = ToggleAllocationTarget
+    , provider = SelectProvider
     , submitMovement = AddMovement
     , cancelEdit = CancelEdit
     , selectFilter = SelectFilter
@@ -686,7 +692,7 @@ exportVisibleTable format model =
 
         payable : Accounting.MoneyTotal
         payable =
-            InvoiceReport.build (Model.activeMovements model.expenses) invoiceRows relatedCashflows
+            InvoiceReport.build (Model.settlementMovements model) invoiceRows relatedCashflows
                 |> .summary
                 |> .payable
     in
@@ -695,7 +701,7 @@ exportVisibleTable format model =
 
 exportInvoices : Export.Format -> Model -> Cmd Msg
 exportInvoices format model =
-    exportTable (Export.invoiceTablePayload format model.dateDisplay model.today (Model.activeMovements model.expenses) (Model.visibleInvoiceMovements model) (Model.visibleInvoiceRelatedCashflows model))
+    exportTable (Export.invoiceTablePayload format model.dateDisplay model.today (Model.settlementMovements model) (Model.visibleInvoiceMovements model) (Model.visibleInvoiceRelatedCashflows model))
 
 
 subscriptions : Model -> Sub Msg

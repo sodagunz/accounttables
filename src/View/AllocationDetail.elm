@@ -1,11 +1,12 @@
 module View.AllocationDetail exposing (Config, balanceLabel, hasInvoiceCredit, inspectButton, isExpanded, statusLabel, withRow)
 
-import Accounting exposing (Movement, MovementType(..), descriptionDisplay, isInvoiceMovement)
+import Accounting exposing (Movement, MovementType(..), descriptionDisplay, isInvoiceMovement, isInvoiceRelatedCashflow)
 import Html exposing (Html, button, div, h3, li, p, span, td, text, tr, ul)
 import Html.Attributes exposing (attribute, class, classList, colspan, id, tabindex, title, type_)
 import Html.Events exposing (onClick)
 import InvoiceAllocation exposing (Allocation, DocumentStatus(..))
 import InvoiceReport exposing (DocumentRow)
+import Provider
 import Util.Date exposing (DateDisplay, formatDate)
 import Util.Format exposing (formatMoney)
 
@@ -133,12 +134,37 @@ detailBody config showMovement movement =
                     ]
 
             Nothing ->
-                text ""
+                if isInvoiceRelatedCashflow movement then
+                    cashflowSummary movement related
+
+                else
+                    text ""
         , if List.isEmpty related then
             p [] [ text "No hay aplicaciones registradas para este movimiento." ]
 
           else
             ul [ class "allocation-detail__list" ] (List.map (allocationLine config report.rows movement.id) related)
+        ]
+
+
+cashflowSummary : Movement -> List Allocation -> Html msg
+cashflowSummary movement allocations =
+    let
+        applied : Float
+        applied =
+            List.sum (List.map .amountInSourceCurrency allocations)
+
+        unapplied : Float
+        unapplied =
+            max 0 (abs movement.inputAmount - applied)
+    in
+    p [ class "allocation-detail__summary" ]
+        [ text (Provider.display movement.provider ++ " · Aplicado: " ++ formatMoney movement.inputCurrency applied)
+        , if unapplied >= 0.005 then
+            text (" · Sin aplicar: " ++ formatMoney movement.inputCurrency unapplied)
+
+          else
+            text ""
         ]
 
 
@@ -234,7 +260,11 @@ movementLabel dateDisplay movement =
     String.join " · "
         [ kind ++ (Maybe.map (\number -> " " ++ number) movement.documentNumber |> Maybe.withDefault "")
         , formatDate dateDisplay movement.date
-        , descriptionDisplay movement
+        , if isInvoiceMovement movement || isInvoiceRelatedCashflow movement || movement.allocationIntent /= Nothing then
+            Provider.display movement.provider
+
+          else
+            descriptionDisplay movement
         ]
 
 

@@ -3,6 +3,7 @@ module Export exposing (Format(..), invoiceTablePayload, tablePayload)
 import Accounting exposing (Account, Currency(..), MoneyTotal, Movement, MovementType(..), descriptionDisplay, movementsFor, summarizeMoney)
 import InvoiceReport
 import Json.Encode as Encode
+import Provider
 import Util.Date exposing (DateDisplay, formatDate)
 import Util.Format exposing (formatMoney)
 
@@ -153,7 +154,7 @@ invoiceHeaders =
     , "Tipo"
     , "Cuenta"
     , "Número"
-    , "Descripción"
+    , "Proveedor"
     , "Estado"
     , "Ingresado"
     , "Pendiente"
@@ -204,7 +205,7 @@ invoiceRow dateDisplay documentRow =
         , typeLabel
         , movement.accountName
         , movement.documentNumber |> Maybe.withDefault ""
-        , descriptionDisplay movement
+        , Provider.display movement.provider
         , documentRow.statusLabel
         , formatMoney movement.inputCurrency displayAmount
         , formatMoney documentRow.settlement.currency documentRow.settlement.remainingDue

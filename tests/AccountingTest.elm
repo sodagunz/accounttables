@@ -3,6 +3,7 @@ module AccountingTest exposing (suite)
 import Accounting exposing (Account, Currency(..), Form, MovementType(..))
 import Allocation exposing (AllocationStrategy(..), TargetSelectionSource(..))
 import Expect
+import Provider
 import Test exposing (Test, describe, test)
 
 
@@ -35,6 +36,7 @@ suite =
                         , editingId = Nothing
                         , relatedToInvoice = False
                         , documentNumber = ""
+                        , provider = Provider.Unselected
                         , allocationIntent = Nothing
                         }
 
@@ -72,6 +74,7 @@ suite =
                         , editingId = Nothing
                         , relatedToInvoice = True
                         , documentNumber = ""
+                        , provider = Provider.Unselected
                         , allocationIntent = Nothing
                         }
 
@@ -99,6 +102,7 @@ suite =
                         , editingId = Nothing
                         , relatedToInvoice = True
                         , documentNumber = "  ABC-123  "
+                        , provider = Provider.Unselected
                         , allocationIntent = Nothing
                         }
 
@@ -130,6 +134,7 @@ suite =
                         , editingId = Nothing
                         , relatedToInvoice = False
                         , documentNumber = "should-be-ignored"
+                        , provider = Provider.Unselected
                         , allocationIntent = Nothing
                         }
 
@@ -157,6 +162,7 @@ suite =
                         , editingId = Nothing
                         , relatedToInvoice = False
                         , documentNumber = "  NC-001  "
+                        , provider = Provider.Unselected
                         , allocationIntent = Nothing
                         }
 
@@ -184,6 +190,7 @@ suite =
                         , editingId = Nothing
                         , relatedToInvoice = False
                         , documentNumber = "  "
+                        , provider = Provider.Unselected
                         , allocationIntent = Nothing
                         }
 
@@ -211,6 +218,7 @@ suite =
                         , editingId = Nothing
                         , relatedToInvoice = False
                         , documentNumber = ""
+                        , provider = Provider.Unselected
                         , allocationIntent = Nothing
                         }
 
@@ -280,6 +288,7 @@ suite =
                         , deletedAt = Nothing
                         , relatedToInvoice = False
                         , documentNumber = Nothing
+                        , provider = Nothing
                         , allocationIntent = Nothing
                         }
                 in
@@ -304,6 +313,7 @@ suite =
                         , deletedAt = Nothing
                         , relatedToInvoice = False
                         , documentNumber = Nothing
+                        , provider = Nothing
                         , allocationIntent = Nothing
                         }
                 in
@@ -328,6 +338,7 @@ suite =
                         , deletedAt = Nothing
                         , relatedToInvoice = True
                         , documentNumber = Nothing
+                        , provider = Nothing
                         , allocationIntent = Nothing
                         }
                 in
@@ -352,6 +363,7 @@ suite =
                         , deletedAt = Nothing
                         , relatedToInvoice = False
                         , documentNumber = Nothing
+                        , provider = Nothing
                         , allocationIntent = Nothing
                         }
 
@@ -371,6 +383,7 @@ suite =
                         , deletedAt = Nothing
                         , relatedToInvoice = True
                         , documentNumber = Nothing
+                        , provider = Nothing
                         , allocationIntent = Nothing
                         }
                 in

@@ -54,6 +54,8 @@ If you are not familiar with Nix, you can still use the project without it; you 
 
 The Firestore export includes the ledger and its stored subcollections, including accounts and the full stored event history. The current movement projection is not a separate Firestore document: the sandbox rebuilds it with Elm from the copied events. It does not reproduce sign-in, sharing, or sync behavior. Use a disposable browser profile if you want browser-held copies removed when you close it.
 
+To preview a provider backfill, run `python3 scripts/assign-snapshot-provider.py SOURCE.json OUTPUT.json --account ACCOUNT --provider PROVIDER` on a browser cache snapshot, then open the output in the sandbox. This assigns the provider only to that account's active invoices and credit notes that don't already have one. It won't overwrite a file or connect to Firestore.
+
 ## Auth/DB
 
 The app uses Firebase Auth and Firestore. Configuration is done via `firebase-config.js`.

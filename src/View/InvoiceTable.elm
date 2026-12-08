@@ -12,12 +12,12 @@ import Provider
 import Util.Date exposing (DateDisplay(..), formatDate)
 import Util.Format exposing (formatMoney, formatNumber)
 import View.AllocationDetail as AllocationDetail
-import View.MonthPagination as MonthPagination
+import View.Pagination as PageNavigation
 
 
 type alias Config msg =
     { invoices : List Movement
-    , pagination : MonthPagination.Config msg
+    , pagination : PageNavigation.Config msg
     , totals : LedgerTotals.Totals
     , accounts : List Account
     , filterWindow : FilterWindow
@@ -78,13 +78,12 @@ invoiceTableBody config =
             InvoiceReport.selectRows config.documentFilter rows
 
         ( displayedRows, navigation ) =
-            MonthPagination.slice config.filterWindow config.pagination (.movement >> .date) filteredRows
+            Pagination.slice config.pagination.state filteredRows
 
         creditCount : Int
         creditCount =
             rows
                 |> List.filter InvoiceReport.hasInvoiceCredit
-                |> Pagination.rowsInMonth config.filterWindow config.pagination.months config.pagination.state (.movement >> .date)
                 |> List.length
     in
     div []
@@ -93,7 +92,7 @@ invoiceTableBody config =
             , documentFilterOption config AllDocuments "Todas"
             , documentFilterOption config CreditInvoices ("Saldo a favor (" ++ String.fromInt creditCount ++ ")")
             ]
-        , MonthPagination.monthControl config.pagination navigation
+        , PageNavigation.controls config.pagination navigation
         , documentFilterNote config.documentFilter (List.isEmpty displayedRows)
         , div [ class "table-wrap" ]
             [ table [ class "expense-table invoice-table" ]
@@ -113,7 +112,7 @@ invoiceTableBody config =
                     ]
                 , tbody []
                     (List.concatMap (\document -> AllocationDetail.withRow 10 config.allocationDetail document.movement.id (row config document)) displayedRows
-                        ++ MonthPagination.pageRow 10 config.pagination navigation
+                        ++ PageNavigation.pageRow 10 config.pagination navigation
                     )
                 , tfoot [] (historicalSummaryRows config)
                 ]

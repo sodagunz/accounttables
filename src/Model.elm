@@ -14,7 +14,6 @@ module Model exposing
     , inheritedProviderForEdit
     , initial
     , ledgerNameFor
-    , monthsFor
     , paginationFor
     , resetPages
     , selectedLedgerId
@@ -159,24 +158,6 @@ initial =
     }
 
 
-monthsFor : ViewMode -> Model -> List String
-monthsFor viewMode model =
-    let
-        matches : Movement -> Bool
-        matches =
-            case viewMode of
-                CashflowView ->
-                    isCashflowMovement
-
-                InvoiceView ->
-                    isInvoiceMovement
-    in
-    activeMovements model.expenses
-        |> List.filter matches
-        |> List.map .date
-        |> Pagination.monthOptions
-
-
 paginationFor : ViewMode -> Model -> Pagination.State
 paginationFor viewMode model =
     case viewMode of
@@ -200,8 +181,8 @@ updatePagination viewMode change model =
 resetPages : Model -> Model
 resetPages model =
     model
-        |> updatePagination CashflowView (\state -> { state | page = 1 })
-        |> updatePagination InvoiceView (\state -> { state | page = 1 })
+        |> updatePagination CashflowView (always Pagination.initial)
+        |> updatePagination InvoiceView (always Pagination.initial)
 
 
 visibleMovements : Model -> List Movement

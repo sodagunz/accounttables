@@ -1386,90 +1386,44 @@ button.segmented-control__option:focus-visible {
     }
 }
 
-.month-pagination,
-.month-pagination__pages {
+.table-pagination {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 8px 12px;
 }
 
-.month-pagination {
-    justify-content: space-between;
+.table-pagination--top {
     margin-block-end: 12px;
 }
 
-.segmented-control.month-pagination__months {
+.segmented-control.table-pagination__steps {
     display: flex;
     max-width: 100%;
 }
 
-.month-pagination__months .month-pagination__arrow {
-    flex: 0 0 36px;
-    padding-inline: 0;
-    font-size: 1.3rem;
+.table-pagination__steps .segmented-control__option {
+    flex: 0 0 auto;
+    min-width: 36px;
+    padding-inline: 8px;
 }
 
-.month-pagination__arrow:disabled {
+.table-pagination__steps .table-pagination__arrow {
+    font-size: 1.15rem;
+}
+
+.table-pagination__arrow:disabled {
     opacity: 0.45;
     cursor: default;
 }
 
-.month-pagination__months .month-pagination__index {
-    flex: 1 1 auto;
-    min-width: 0;
-    flex-direction: column;
-    gap: 1px;
-    line-height: 1.1;
-}
-
-
-.month-pagination__year {
-    color: var(--body-muted);
-    font-size: 0.73rem;
-    font-variant-numeric: tabular-nums;
-}
-
-.month-pagination__short {
-    display: none;
-}
-
-@media (max-width: 520px) {
-    .month-pagination {
-        justify-content: center;
-    }
-
-    .month-pagination__months {
-        width: 100%;
-    }
-
-    .month-pagination__name {
-        display: none;
-    }
-
-    .month-pagination__short {
-        display: inline;
-    }
-}
-
-.month-pagination__pages {
-    justify-content: center;
+.table-pagination__range {
     color: var(--body-muted);
     font-size: 0.9rem;
     font-variant-numeric: tabular-nums;
 }
 
-.month-pagination__pages .cancel-button {
-    width: auto;
-    padding-inline: 12px;
-}
-
-.month-pagination__pages button:disabled {
-    opacity: 0.55;
-    cursor: default;
-}
-
-.expense-table .month-pagination-row > td {
+.expense-table .table-pagination-row > td {
     white-space: normal;
 }
 
@@ -1747,11 +1701,11 @@ td.is-negative,
     }
 
     .expense-table .allocation-detail-row > td::before,
-    .expense-table .month-pagination-row > td::before {
+    .expense-table .table-pagination-row > td::before {
         content: none;
     }
 
-    .expense-table .month-pagination-row > td {
+    .expense-table .table-pagination-row > td {
         display: block;
     }
 

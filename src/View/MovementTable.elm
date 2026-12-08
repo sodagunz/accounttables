@@ -7,17 +7,18 @@ import Html.Attributes exposing (attribute, checked, class, classList, for, id, 
 import Html.Events exposing (onClick)
 import InvoiceAllocation exposing (Allocation)
 import LedgerTotals
+import Pagination
 import Provider
 import Set exposing (Set)
 import Util.Date exposing (DateDisplay(..), formatDate)
 import Util.Format exposing (formatMoney, formatNumber)
 import View.AllocationDetail as AllocationDetail
-import View.MonthPagination as MonthPagination
+import View.Pagination as PageNavigation
 
 
 type alias Config msg =
     { expenses : List Movement
-    , pagination : MonthPagination.Config msg
+    , pagination : PageNavigation.Config msg
     , accounts : List Account
     , filterWindow : FilterWindow
     , hiddenAccountIds : List String
@@ -76,7 +77,7 @@ expenseTableBody : Config msg -> Html msg
 expenseTableBody config =
     let
         ( rows, navigation ) =
-            MonthPagination.slice config.filterWindow config.pagination .date config.expenses
+            Pagination.slice config.pagination.state config.expenses
 
         columns : Int
         columns =
@@ -110,7 +111,7 @@ expenseTableBody config =
             AllocationDetail.withRow columns config.allocationDetail movement.id (movementRow config targets source)
     in
     div []
-        [ MonthPagination.monthControl config.pagination navigation
+        [ PageNavigation.controls config.pagination navigation
         , if List.isEmpty rows then
             p [ class "empty" ] [ text "Todavía no hay movimientos para este período." ]
 
@@ -157,7 +158,7 @@ expenseTableBody config =
                         )
                     ]
                 , tbody []
-                    (List.concatMap viewRow rows ++ MonthPagination.pageRow columns config.pagination navigation)
+                    (List.concatMap viewRow rows ++ PageNavigation.pageRow columns config.pagination navigation)
                 , tfoot [] (historicalSummaryRows config columns)
                 ]
             ]

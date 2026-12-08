@@ -16,9 +16,9 @@ import View.AuthStatus as AuthStatus
 import View.InvoiceTable as InvoiceTable
 import View.LedgerAccess as LedgerAccess
 import View.LedgerAccounts as LedgerAccounts
-import View.MonthPagination as MonthPagination
 import View.MovementForm as MovementForm
 import View.MovementTable as MovementTable
+import View.Pagination as PageNavigation
 
 
 type alias Config msg =
@@ -39,8 +39,7 @@ type alias Config msg =
     , onSubmitMovement : msg
     , onCancelEdit : msg
     , onSelectFilter : FilterWindow -> msg
-    , onSelectMonth : String -> msg
-    , onSelectPage : String -> Int -> Bool -> msg
+    , onSelectPage : Int -> Bool -> msg
     , onToggleAccountFilter : String -> msg
     , onSelectDateDisplay : DateDisplay -> msg
     , onSelectDisplayCurrency : Accounting.Currency -> msg
@@ -112,11 +111,9 @@ view config model =
             , onToggle = config.onToggleMovementDetail
             }
 
-        pagination : MonthPagination.Config msg
+        pagination : PageNavigation.Config msg
         pagination =
-            { months = Model.monthsFor model.viewMode model
-            , state = Model.paginationFor model.viewMode model
-            , onMonth = config.onSelectMonth
+            { state = Model.paginationFor model.viewMode model
             , onPage = config.onSelectPage
             }
 

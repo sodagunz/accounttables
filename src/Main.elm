@@ -42,8 +42,7 @@ type Msg
     | SelectProvider Provider.Selection
     | OpenAccountTool
     | SelectFilter FilterWindow
-    | SelectMonth String
-    | SelectPage String Int Bool
+    | SelectPage Int Bool
     | PageNavigationFocused
     | SelectDateDisplay DateDisplay
     | SelectDisplayCurrency Accounting.Currency
@@ -261,15 +260,10 @@ update msg model =
             , saveFilterWindowSelection (Accounting.filterWindowToString filterWindow)
             )
 
-        SelectMonth month ->
-            ( Model.updatePagination model.viewMode (always { month = Just month, page = 1 }) { model | movementDetailPath = [] }
-            , Cmd.none
-            )
-
-        SelectPage month page fromBottom ->
-            ( Model.updatePagination model.viewMode (always { month = Just month, page = page }) { model | movementDetailPath = [] }
+        SelectPage page fromBottom ->
+            ( Model.updatePagination model.viewMode (always page) { model | movementDetailPath = [] }
             , if fromBottom then
-                Browser.Dom.focus "month-navigation" |> Task.attempt (always PageNavigationFocused)
+                Browser.Dom.focus "page-navigation" |> Task.attempt (always PageNavigationFocused)
 
               else
                 Cmd.none
@@ -489,7 +483,7 @@ update msg model =
 
         SelectInvoiceFilter filter ->
             ( Model.updatePagination Model.InvoiceView
-                (\state -> { state | page = 1 })
+                (always Pagination.initial)
                 { model | invoiceFilter = filter, movementDetailPath = [] }
             , Cmd.none
             )
@@ -658,7 +652,6 @@ messages =
     , submitMovement = AddMovement
     , cancelEdit = CancelEdit
     , selectFilter = SelectFilter
-    , selectMonth = SelectMonth
     , selectPage = SelectPage
     , toggleAccountFilter = ToggleAccountFilter
     , selectDateDisplay = SelectDateDisplay
@@ -725,7 +718,7 @@ exportVisibleTable format model =
             model.dateDisplay
             model.today
             (Model.activeAccounts model)
-            (Model.visibleCashflowMovements model |> exportMonth Model.CashflowView model)
+            (Model.visibleCashflowMovements model)
             (LedgerTotals.build (Model.settlementMovements model))
         )
 
@@ -739,7 +732,7 @@ exportInvoices format model =
 
         invoices : List Accounting.Movement
         invoices =
-            Model.visibleInvoiceMovements model |> exportMonth Model.InvoiceView model
+            Model.visibleInvoiceMovements model
 
         matchingInvoices : List Accounting.Movement
         matchingInvoices =
@@ -748,11 +741,6 @@ exportInvoices format model =
                 |> List.map .movement
     in
     exportTable (Export.invoiceTablePayload format model.dateDisplay model.today matchingInvoices totals)
-
-
-exportMonth : Model.ViewMode -> Model -> List Accounting.Movement -> List Accounting.Movement
-exportMonth viewMode model =
-    Pagination.rowsInMonth model.filterWindow (Model.monthsFor viewMode model) (Model.paginationFor viewMode model) .date
 
 
 subscriptions : Model -> Sub Msg

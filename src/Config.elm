@@ -38,8 +38,7 @@ type alias Messages msg =
     , submitMovement : msg
     , cancelEdit : msg
     , selectFilter : FilterWindow -> msg
-    , selectMonth : String -> msg
-    , selectPage : String -> Int -> Bool -> msg
+    , selectPage : Int -> Bool -> msg
     , toggleAccountFilter : String -> msg
     , selectDateDisplay : DateDisplay -> msg
     , selectDisplayCurrency : Accounting.Currency -> msg
@@ -101,7 +100,6 @@ view messages =
     , onSubmitMovement = messages.submitMovement
     , onCancelEdit = messages.cancelEdit
     , onSelectFilter = messages.selectFilter
-    , onSelectMonth = messages.selectMonth
     , onSelectPage = messages.selectPage
     , onToggleAccountFilter = messages.toggleAccountFilter
     , onSelectDateDisplay = messages.selectDateDisplay
